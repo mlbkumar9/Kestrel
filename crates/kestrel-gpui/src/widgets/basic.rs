@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    Div, Font, FontFeatures, FontStyle, FontWeight, Rgba, SharedString, Stateful, Svg, div,
-    prelude::*, px, svg,
+    ContentMask, Div, Font, FontFeatures, FontStyle, FontWeight, Rgba, SharedString, Stateful, Svg,
+    canvas, div, point, prelude::*, px, svg,
 };
 
 use crate::theme::{RADIUS_CARD, RADIUS_CONTROL, Theme};
@@ -203,6 +203,49 @@ pub fn mono(text: impl Into<SharedString>) -> Div {
         .font(tabular_font(FontWeight::MEDIUM))
         .text_size(px(12.0))
         .child(text.into())
+}
+
+/// One line of text that ends in an ellipsis where its box ends. Font, size and colour come from
+/// the styles around it. gpui's `truncate` keeps the first width it is measured at, which inside
+/// flexible table columns is not the final one, so this fits the text while painting. It fills a
+/// flex row or a block.
+pub fn one_line(text: impl Into<SharedString>) -> Div {
+    let text = text.into();
+    div().relative().flex_1().min_w_0().h(px(20.0)).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let style = window.text_style();
+                let size = style.font_size.to_pixels(window.rem_size());
+                let width = bounds.size.width;
+                let mut runs = vec![style.to_run(text.len())];
+                let system = window.text_system().clone();
+                let mut line = system.shape_line(text.clone(), size, &runs, None);
+                if line.width > width {
+                    let short = system.line_wrapper(style.font(), size).truncate_line(
+                        text.clone(),
+                        width,
+                        "\u{2026}",
+                        &mut runs,
+                    );
+                    line = system.shape_line(short, size, &runs, None);
+                }
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    let origin = point(bounds.left(), bounds.top());
+                    let _ = line.paint(origin, bounds.size.height, window, cx);
+                });
+            },
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
+
+/// [`mono`] text on one line, shortened like [`one_line`].
+pub fn mono_line(text: impl Into<SharedString>) -> Div {
+    one_line(text)
+        .font(tabular_font(FontWeight::MEDIUM))
+        .text_size(px(12.0))
 }
 
 /// Stat card: label above a large value.

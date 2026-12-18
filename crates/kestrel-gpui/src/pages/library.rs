@@ -8,8 +8,8 @@ use crate::ctl::InputCfg;
 use crate::state::Page;
 use crate::state::format::format_size;
 use crate::widgets::{
-    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, scroll_table, stat_card,
-    stat_value, tag, thumb,
+    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, mono_line, one_line,
+    scroll_table, stat_card, stat_value, tag, thumb,
 };
 
 const COLS: [Col; 8] = [
@@ -18,15 +18,15 @@ const COLS: [Col; 8] = [
     Col::fixed(84.0),
     // Wide enough for "HEVC 10b 3840x2160 HDR10" at 12 px.
     Col::grow(1.6).min(244.0),
-    Col::grow(1.9),
-    Col::grow(1.4),
+    Col::grow(1.9).min(126.0),
+    Col::grow(1.4).min(90.0),
     Col::fixed(96.0).right(),
     Col::fixed(96.0).right(),
 ];
 
-/// Narrowest the file table gets before it scrolls sideways. It leaves the audio and subtitle
-/// columns about 125 and 90 px.
-const TABLE_WIDTH: f32 = 980.0;
+/// Narrowest the file table gets before it scrolls sideways: a little more than the widths above
+/// together (980), as [`Col::min`] asks.
+const TABLE_WIDTH: f32 = 1000.0;
 
 impl Kestrel {
     pub fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -215,21 +215,11 @@ impl Kestrel {
                     .child(
                         div()
                             .id(("lib-name", index))
-                            .relative()
                             .flex_1()
                             .min_w_0()
-                            .h(px(20.0))
                             .tooltip(crate::widgets::overlay::tooltip(source.name.clone()))
-                            // Text keeps the size it is first measured at, so the ellipsis
-                            // needs a parent whose width is already settled.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(source.name.clone()),
-                            ),
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(one_line(source.name.clone())),
                     )
                     .into_any_element(),
                 tag(source.ext.clone(), TagKind::Plain, &t).into_any_element(),
@@ -237,18 +227,17 @@ impl Kestrel {
                     let label = source.video_label();
                     div()
                         .id(("lib-video", index))
+                        .flex_1()
                         .min_w_0()
                         .tooltip(crate::widgets::overlay::tooltip(label.clone()))
-                        .child(mono(label).text_color(t.muted).truncate())
+                        .child(mono_line(label).text_color(t.muted))
                         .into_any_element()
                 },
-                mono(source.audio_label())
+                mono_line(source.audio_label())
                     .text_color(t.muted)
-                    .truncate()
                     .into_any_element(),
-                mono(source.subs_label())
+                mono_line(source.subs_label())
                     .text_color(t.muted)
-                    .truncate()
                     .into_any_element(),
                 mono(source.duration_label())
                     .text_color(t.muted)
@@ -265,6 +254,8 @@ impl Kestrel {
 
         let empty = self.library.sources.is_empty();
         let table = card(&t)
+            // Keeps every row: a clipped card would otherwise shrink to the window.
+            .flex_none()
             .overflow_hidden()
             .child(toolbar)
             .child(scroll_table("lib-table", TABLE_WIDTH, rows))

@@ -14,7 +14,7 @@
 
 ![Kestrel Library page in the dark theme, with a folder of films loaded and two rows selected](docs/images/hero-framed.png)
 
-Kestrel 4.0 is a desktop app written in Rust with the GPUI toolkit. It drives FFmpeg and MKVToolNix on your machine. Files never leave your disk.
+Kestrel 4 is a desktop app written in Rust with the GPUI toolkit. It drives FFmpeg and MKVToolNix on your machine. Files never leave your disk.
 
 Download Kestrel 4.2 from the [v4.2.0 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.2.0), or [build it from source](#build-from-source). The [Download](#download) section says which file to pick.
 

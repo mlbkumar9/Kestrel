@@ -9,7 +9,8 @@ pub struct Col {
     pub width: Option<f32>,
     pub grow: f32,
     pub right: bool,
-    /// Width a flexible column keeps while the others shrink.
+    /// Width a flexible column starts from; `grow` shares out the rest. Keep a table
+    /// wider than its columns together: nested text in a column at exactly this width gets none.
     pub min: f32,
 }
 
@@ -53,7 +54,7 @@ fn cell(col: &Col, child: impl IntoElement) -> Div {
     match col.width {
         Some(width) => cell = cell.w(px(width)).flex_none(),
         None => {
-            cell = cell.flex_basis(px(0.0)).min_w(px(col.min));
+            cell = cell.flex_basis(px(col.min)).min_w(px(col.min));
             cell.style().flex_grow = Some(col.grow);
             cell.style().flex_shrink = Some(1.0);
         }

@@ -15,7 +15,7 @@ use crate::state::probe::{chapters_to_csv, timestamp};
 use crate::state::transcode::*;
 use crate::widgets::controls::{chip, segmented, slider, tab_bar};
 use crate::widgets::{
-    BtnKind, Col, TagKind, body_row, button, card, field, header_row, icon, kbd, mono,
+    BtnKind, Col, TagKind, body_row, button, card, field, header_row, icon, kbd, mono, one_line,
     scroll_table, section, section_title, tag, thumb,
 };
 
@@ -302,13 +302,11 @@ impl Kestrel {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(source.name.clone()),
-                            )
+                            .child(div().child(
+                                one_line(source.name.clone()).font_weight(FontWeight::MEDIUM),
+                            ))
                             .child(
                                 mono(source.short_meta())
                                     .text_size(px(11.0))

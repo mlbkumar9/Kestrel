@@ -14,7 +14,7 @@ use crate::state::format::tool_version;
 use crate::state::remux::{CHARSETS, FileEdits, TrackKind, source_ids, track_rows};
 use crate::widgets::{
     BtnKind, Col, TagKind, body_row, button, card, chip, field, field_label, header_row, icon,
-    mono, page_title, scroll_table, section, section_title, segmented, tag,
+    mono, mono_line, page_title, scroll_table, section, section_title, segmented, tag,
 };
 
 const COLS: [Col; 9] = [
@@ -339,9 +339,10 @@ impl Kestrel {
                     tag(row.kind.label(), kind, &t).into_any_element(),
                     div()
                         .id(("rmx-codec", index))
+                        .flex_1()
                         .min_w_0()
                         .tooltip(crate::widgets::overlay::tooltip(row.codec.clone()))
-                        .child(mono(row.codec.clone()).truncate())
+                        .child(mono_line(row.codec.clone()))
                         .into_any_element(),
                     div().w_full().child(language).into_any_element(),
                     div().flex_1().min_w_0().child(title).into_any_element(),
@@ -449,10 +450,7 @@ impl Kestrel {
                         .text_color(t.faint)
                         .into_any_element(),
                     tag(added.kind.label(), kind, &t).into_any_element(),
-                    div()
-                        .min_w_0()
-                        .child(mono(added.codec_label()).truncate())
-                        .into_any_element(),
+                    mono_line(added.codec_label()).into_any_element(),
                     div().w_full().child(language).into_any_element(),
                     div().flex_1().min_w_0().child(title).into_any_element(),
                     self.check_box(
@@ -621,6 +619,8 @@ impl Kestrel {
             );
         let tracks_empty = rows.len() == 1; // only the header
         let tracks = card(&t)
+            // Keeps every row: a clipped card would otherwise shrink to the window.
+            .flex_none()
             .overflow_hidden()
             .child(tracks_header)
             .child(scroll_table("rmx-table", TABLE_WIDTH, rows))
