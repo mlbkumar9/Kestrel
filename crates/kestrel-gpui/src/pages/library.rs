@@ -8,8 +8,8 @@ use crate::ctl::InputCfg;
 use crate::state::Page;
 use crate::state::format::format_size;
 use crate::widgets::{
-    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, stat_card, stat_value,
-    tag, thumb,
+    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, scroll_table, stat_card,
+    stat_value, tag, thumb,
 };
 
 const COLS: [Col; 8] = [
@@ -23,6 +23,10 @@ const COLS: [Col; 8] = [
     Col::fixed(96.0).right(),
     Col::fixed(96.0).right(),
 ];
+
+/// Narrowest the file table gets before it scrolls sideways. It leaves the audio and subtitle
+/// columns about 125 and 90 px.
+const TABLE_WIDTH: f32 = 980.0;
 
 impl Kestrel {
     pub fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -188,82 +192,82 @@ impl Kestrel {
                 .child(select_all),
         );
 
-        let rows: Vec<AnyElement> = visible
-            .iter()
-            .enumerate()
-            .map(|(position, &index)| {
-                let source = &self.library.sources[index];
-                let selected = source.selected;
-                let cells = vec![
-                    self.check_box(
-                        cx,
-                        format!("lib-row-{index}"),
-                        selected,
-                        move |this, on, _| {
-                            this.library.sources[index].selected = on;
-                        },
+        let file_rows = visible.iter().enumerate().map(|(position, &index)| {
+            let source = &self.library.sources[index];
+            let selected = source.selected;
+            let cells = vec![
+                self.check_box(
+                    cx,
+                    format!("lib-row-{index}"),
+                    selected,
+                    move |this, on, _| {
+                        this.library.sources[index].selected = on;
+                    },
+                )
+                .into_any_element(),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .flex_1()
+                    .min_w_0()
+                    .child(thumb(source.thumbnail.as_deref(), &t))
+                    .child(
+                        div()
+                            .id(("lib-name", index))
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(20.0))
+                            .tooltip(crate::widgets::overlay::tooltip(source.name.clone()))
+                            // Text keeps the size it is first measured at, so the ellipsis
+                            // needs a parent whose width is already settled.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(source.name.clone()),
+                            ),
                     )
                     .into_any_element(),
+                tag(source.ext.clone(), TagKind::Plain, &t).into_any_element(),
+                {
+                    let label = source.video_label();
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .flex_1()
+                        .id(("lib-video", index))
                         .min_w_0()
-                        .child(thumb(source.thumbnail.as_deref(), &t))
-                        .child(
-                            div()
-                                .id(("lib-name", index))
-                                .relative()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(20.0))
-                                .tooltip(crate::widgets::overlay::tooltip(source.name.clone()))
-                                // Text keeps the size it is first measured at, so the ellipsis
-                                // needs a parent whose width is already settled.
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .inset_0()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(source.name.clone()),
-                                ),
-                        )
-                        .into_any_element(),
-                    tag(source.ext.clone(), TagKind::Plain, &t).into_any_element(),
-                    {
-                        let label = source.video_label();
-                        div()
-                            .id(("lib-video", index))
-                            .min_w_0()
-                            .tooltip(crate::widgets::overlay::tooltip(label.clone()))
-                            .child(mono(label).text_color(t.muted).truncate())
-                            .into_any_element()
-                    },
-                    mono(source.audio_label())
-                        .text_color(t.muted)
-                        .truncate()
-                        .into_any_element(),
-                    mono(source.subs_label())
-                        .text_color(t.muted)
-                        .truncate()
-                        .into_any_element(),
-                    mono(source.duration_label())
-                        .text_color(t.muted)
-                        .into_any_element(),
-                    mono(source.size_label()).into_any_element(),
-                ];
-                body_row(&t, &COLS, cells, position + 1 == visible.len()).into_any_element()
-            })
-            .collect();
+                        .tooltip(crate::widgets::overlay::tooltip(label.clone()))
+                        .child(mono(label).text_color(t.muted).truncate())
+                        .into_any_element()
+                },
+                mono(source.audio_label())
+                    .text_color(t.muted)
+                    .truncate()
+                    .into_any_element(),
+                mono(source.subs_label())
+                    .text_color(t.muted)
+                    .truncate()
+                    .into_any_element(),
+                mono(source.duration_label())
+                    .text_color(t.muted)
+                    .into_any_element(),
+                mono(source.size_label()).into_any_element(),
+            ];
+            body_row(&t, &COLS, cells, position + 1 == visible.len()).into_any_element()
+        });
+        // The header scrolls sideways with the rows.
+        let rows: Vec<AnyElement> =
+            std::iter::once(div().relative().child(header).into_any_element())
+                .chain(file_rows)
+                .collect();
 
         let empty = self.library.sources.is_empty();
         let table = card(&t)
             .overflow_hidden()
             .child(toolbar)
-            .child(div().relative().child(header))
-            .children(rows)
+            .child(scroll_table("lib-table", TABLE_WIDTH, rows))
             .when(empty, |this| {
                 this.child(
                     div()

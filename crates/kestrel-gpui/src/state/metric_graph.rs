@@ -327,7 +327,11 @@ pub fn value_range(metric: GraphMetric, values: impl Iterator<Item = f64>) -> Op
     }
     let air = (high - low).max(metric.min_height()) * 0.08;
     let top = (high + air).min(metric.ceiling().max(high));
-    let bottom = (low - air).min(top - metric.min_height()).max(0.0);
+    let mut bottom = (low - air).min(top - metric.min_height());
+    // Only SSIM goes below zero; every other axis stops there.
+    if low >= 0.0 {
+        bottom = bottom.max(0.0);
+    }
     Some((bottom, top.max(bottom + metric.min_height())))
 }
 
@@ -457,6 +461,11 @@ mod tests {
         let (low, high) = value_range(GraphMetric::Psnr, [0.0].into_iter()).unwrap();
         assert!(low == 0.0 && high >= 1.0);
         assert_eq!(value_range(GraphMetric::Psnr, std::iter::empty()), None);
+        // SSIM of an inverted picture is negative and must stay on the plot.
+        let (low, high) = value_range(GraphMetric::Ssim, [-0.49, 0.9].into_iter()).unwrap();
+        assert!(low < -0.49 && high > 0.9 && high <= 1.0);
+        let (low, high) = value_range(GraphMetric::Ssim, [-0.5, -0.4].into_iter()).unwrap();
+        assert!(low < -0.5 && high > -0.4);
     }
 
     #[test]

@@ -16,6 +16,8 @@ Kestrel 4.2 draws quality metrics frame by frame and fixes display faults left o
 - The video encoder list has room for long names such as `H.265 (QSV) (not available)`
 - The Remux track table keeps its codec, title and order columns readable, and scrolls sideways in a narrow window
 - Long file names in the Library end in an ellipsis and show in full in a tooltip
+- The Library table scrolls sideways in a narrow window, so every column stays readable
+- Preview and thumbnail files are readable only by the current user on macOS and Linux
 - The Fast decode label on the Video tab is no longer cut off
 
 ## [4.1.1] - 2026-11-21

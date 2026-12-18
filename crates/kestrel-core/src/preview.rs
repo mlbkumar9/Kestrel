@@ -46,6 +46,38 @@ pub fn preview_directory() -> PathBuf {
     std::env::temp_dir().join(format!("kestrel-preview-{}", std::process::id()))
 }
 
+/// Creates [`preview_directory`], readable only by the current user: it holds frames of videos
+/// that may themselves be private, and the system temp folder is shared on Linux.
+fn create_preview_directory() -> Result<PathBuf, String> {
+    let directory = preview_directory();
+    create_private_directory(&directory)
+        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    Ok(directory)
+}
+
+#[cfg(unix)]
+fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            // The name can be guessed, so the path may be a link someone else left there.
+            if !std::fs::symlink_metadata(path)?.is_dir() {
+                return Err(error);
+            }
+            // Fails when the folder belongs to another user.
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+        }
+        result => result,
+    }
+}
+
+/// The Windows temp folder is already private to the user.
+#[cfg(not(unix))]
+fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)
+}
+
 /// Removes every preview file of this process (used when the app exits).
 pub fn remove_preview_directory() {
     let _ = std::fs::remove_dir_all(preview_directory());
@@ -173,9 +205,7 @@ pub fn run_preview(
         })
         .transpose()?;
 
-    let directory = preview_directory();
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create the preview folder: {error}"))?;
+    let directory = create_preview_directory()?;
     let id = NEXT_PREVIEW.fetch_add(1, Ordering::Relaxed);
     let file = directory.join(format!("preview-{id}.{}", settings.container.extension()));
     let arguments = build_ffmpeg_segment_arguments(
@@ -337,9 +367,7 @@ pub(crate) fn progress_seconds(line: &str) -> Option<f64> {
 /// Cuts a small PNG for the file lists, a tenth of the way in to miss black openings. It lives
 /// in [`preview_directory`] until the app exits.
 pub fn thumbnail(ffmpeg: &Path, input: &Path, duration: Option<f64>) -> Result<PathBuf, String> {
-    let directory = preview_directory();
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    let directory = create_preview_directory()?;
     let id = NEXT_PREVIEW.fetch_add(1, Ordering::Relaxed);
     let output = directory.join(format!("thumbnail-{id}.png"));
     let at = duration
@@ -408,6 +436,29 @@ pub fn open_with_system(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_preview_folder_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!("kestrel-private-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let fresh = base.join("fresh");
+        create_private_directory(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+
+        std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        create_private_directory(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&fresh, &link).unwrap();
+        assert!(create_private_directory(&link).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn segments_start_at_the_position_and_stay_inside_the_source() {

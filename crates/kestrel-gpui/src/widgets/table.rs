@@ -63,11 +63,14 @@ fn cell(col: &Col, child: impl IntoElement) -> Div {
 
 /// Horizontally scrollable table body that keeps `min_w` when the card is narrower.
 pub fn scroll_table(id: impl Into<ElementId>, min_w: f32, rows: Vec<AnyElement>) -> Stateful<Div> {
-    div()
+    let mut table = div()
         .id(id)
         .w_full()
         .overflow_x_scroll()
-        .child(div().min_w(px(min_w)).w_full().children(rows))
+        .child(div().min_w(px(min_w)).w_full().children(rows));
+    // Without this the vertical wheel would also push the table sideways.
+    table.style().restrict_scroll_to_axis = Some(true);
+    table
 }
 
 pub fn header_row(t: &Theme, cols: &[Col], labels: &[&str]) -> Div {
