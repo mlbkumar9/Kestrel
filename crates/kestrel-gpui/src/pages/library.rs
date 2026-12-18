@@ -8,21 +8,25 @@ use crate::ctl::InputCfg;
 use crate::state::Page;
 use crate::state::format::format_size;
 use crate::widgets::{
-    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, stat_card, stat_value,
-    tag, thumb,
+    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, mono_line, one_line,
+    scroll_table, stat_card, stat_value, tag, thumb,
 };
 
 const COLS: [Col; 8] = [
     Col::fixed(44.0),
-    Col::grow(2.2),
+    Col::grow(2.2).min(200.0),
     Col::fixed(84.0),
-    // Wide enough for "HEVC 10b 3840x2160 HDR" in the 12 px mono face.
-    Col::grow(1.6).min(232.0),
-    Col::grow(1.9),
-    Col::grow(1.4),
+    // Wide enough for "HEVC 10b 3840x2160 HDR10" at 12 px.
+    Col::grow(1.6).min(244.0),
+    Col::grow(1.9).min(126.0),
+    Col::grow(1.4).min(90.0),
     Col::fixed(96.0).right(),
     Col::fixed(96.0).right(),
 ];
+
+/// Narrowest the file table gets before it scrolls sideways: a little more than the widths above
+/// together (980), as [`Col::min`] asks.
+const TABLE_WIDTH: f32 = 1000.0;
 
 impl Kestrel {
     pub fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -188,69 +192,73 @@ impl Kestrel {
                 .child(select_all),
         );
 
-        let rows: Vec<AnyElement> = visible
-            .iter()
-            .enumerate()
-            .map(|(position, &index)| {
-                let source = &self.library.sources[index];
-                let selected = source.selected;
-                let cells = vec![
-                    self.check_box(
-                        cx,
-                        format!("lib-row-{index}"),
-                        selected,
-                        move |this, on, _| {
-                            this.library.sources[index].selected = on;
-                        },
+        let file_rows = visible.iter().enumerate().map(|(position, &index)| {
+            let source = &self.library.sources[index];
+            let selected = source.selected;
+            let cells = vec![
+                self.check_box(
+                    cx,
+                    format!("lib-row-{index}"),
+                    selected,
+                    move |this, on, _| {
+                        this.library.sources[index].selected = on;
+                    },
+                )
+                .into_any_element(),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .flex_1()
+                    .min_w_0()
+                    .child(thumb(source.thumbnail.as_deref(), &t))
+                    .child(
+                        div()
+                            .id(("lib-name", index))
+                            .flex_1()
+                            .min_w_0()
+                            .tooltip(crate::widgets::overlay::tooltip(source.name.clone()))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(one_line(source.name.clone())),
                     )
                     .into_any_element(),
+                tag(source.ext.clone(), TagKind::Plain, &t).into_any_element(),
+                {
+                    let label = source.video_label();
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
+                        .id(("lib-video", index))
+                        .flex_1()
                         .min_w_0()
-                        .child(thumb(&t))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(source.name.clone()),
-                        )
-                        .into_any_element(),
-                    tag(source.ext.clone(), TagKind::Plain, &t).into_any_element(),
-                    {
-                        let label = source.video_label();
-                        div()
-                            .id(("lib-video", index))
-                            .min_w_0()
-                            .tooltip(crate::widgets::overlay::tooltip(label.clone()))
-                            .child(mono(label).text_color(t.muted).truncate())
-                            .into_any_element()
-                    },
-                    mono(source.audio_label())
-                        .text_color(t.muted)
-                        .truncate()
-                        .into_any_element(),
-                    mono(source.subs_label())
-                        .text_color(t.muted)
-                        .truncate()
-                        .into_any_element(),
-                    mono(source.duration_label())
-                        .text_color(t.muted)
-                        .into_any_element(),
-                    mono(source.size_label()).into_any_element(),
-                ];
-                body_row(&t, &COLS, cells, position + 1 == visible.len()).into_any_element()
-            })
-            .collect();
+                        .tooltip(crate::widgets::overlay::tooltip(label.clone()))
+                        .child(mono_line(label).text_color(t.muted))
+                        .into_any_element()
+                },
+                mono_line(source.audio_label())
+                    .text_color(t.muted)
+                    .into_any_element(),
+                mono_line(source.subs_label())
+                    .text_color(t.muted)
+                    .into_any_element(),
+                mono(source.duration_label())
+                    .text_color(t.muted)
+                    .into_any_element(),
+                mono(source.size_label()).into_any_element(),
+            ];
+            body_row(&t, &COLS, cells, position + 1 == visible.len()).into_any_element()
+        });
+        // The header scrolls sideways with the rows.
+        let rows: Vec<AnyElement> =
+            std::iter::once(div().relative().child(header).into_any_element())
+                .chain(file_rows)
+                .collect();
 
         let empty = self.library.sources.is_empty();
         let table = card(&t)
+            // Keeps every row: a clipped card would otherwise shrink to the window.
+            .flex_none()
             .overflow_hidden()
             .child(toolbar)
-            .child(div().relative().child(header))
-            .children(rows)
+            .child(scroll_table("lib-table", TABLE_WIDTH, rows))
             .when(empty, |this| {
                 this.child(
                     div()

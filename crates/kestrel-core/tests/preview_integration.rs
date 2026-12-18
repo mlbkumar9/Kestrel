@@ -454,3 +454,23 @@ fn copied_audio_stays_aligned_with_the_video_in_a_long_gop_source() {
     );
     outcome.discard();
 }
+
+#[test]
+fn a_thumbnail_is_a_small_png_and_an_unreadable_file_is_an_error() {
+    let _serial = serial();
+    let Some(env) = env("thumbnail") else { return };
+    let (input, metadata) = source(&env, 5);
+    let image = preview::thumbnail(&env.ffmpeg, &input, metadata.duration).expect("thumbnail");
+    let probed = mkv::read_metadata(None, Some(&env.ffprobe), &image).expect("image metadata");
+    let video = probed.video.expect("an image stream");
+    assert_eq!((video.width, video.height), (Some(160), Some(120)));
+    // Without a known duration the first frame is used.
+    let first = preview::thumbnail(&env.ffmpeg, &input, None).expect("first frame");
+    assert_ne!(first, image);
+    let broken = env.directory.join("broken.mkv");
+    fs::write(&broken, b"not a video").unwrap();
+    assert!(preview::thumbnail(&env.ffmpeg, &broken, None).is_err());
+    for path in [image, first] {
+        let _ = fs::remove_file(path);
+    }
+}

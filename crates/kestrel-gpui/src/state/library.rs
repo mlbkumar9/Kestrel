@@ -25,6 +25,8 @@ pub struct Source {
     pub probe: Probe,
     pub chapters: Vec<ChapterRow>,
     pub selected: bool,
+    /// PNG of one frame, once it has been cut.
+    pub thumbnail: Option<PathBuf>,
 }
 
 impl Source {
@@ -46,6 +48,7 @@ impl Source {
             probe: Probe::Pending,
             chapters: Vec::new(),
             selected: true,
+            thumbnail: None,
         }
     }
 
@@ -85,7 +88,8 @@ impl Source {
 
     pub fn hdr_label(&self) -> &'static str {
         match self.metadata().and_then(|meta| meta.video.as_ref()) {
-            Some(video) if video.hdr => "HDR",
+            Some(video) if video.hlg => "HLG",
+            Some(video) if video.hdr => "HDR10",
             _ => "SDR",
         }
     }
@@ -107,7 +111,7 @@ impl Source {
                         parts.push(format!("{width}x{height}"));
                     }
                     if video.hdr {
-                        parts.push("HDR".to_owned());
+                        parts.push(self.hdr_label().to_owned());
                     }
                 }
                 if parts.is_empty() {
@@ -257,6 +261,23 @@ impl Library {
         }
     }
 
+    pub fn set_thumbnail(&mut self, path: &Path, thumbnail: Option<PathBuf>) {
+        if let Some(source) = self.sources.iter_mut().find(|source| source.path == path) {
+            source.thumbnail = thumbnail;
+        }
+    }
+
+    /// The file the Remux track table shows: `shown` while it is one of the selected files,
+    /// else the first selected one, so the table and the file picker always agree.
+    pub fn file_to_show(&self, shown: usize) -> usize {
+        let selected = self.selected();
+        match selected.first() {
+            Some(first) if !selected.contains(&shown) => *first,
+            None if shown >= self.sources.len() => 0,
+            _ => shown,
+        }
+    }
+
     /// Indices of sources that match the filter text.
     pub fn visible(&self) -> Vec<usize> {
         self.sources
@@ -360,6 +381,41 @@ mod tests {
         assert_eq!(source.video_label(), "HEVC 1920x1080");
         assert_eq!(source.duration_label(), "0:01:30");
         assert_eq!(source.subs_label(), "none");
+    }
+
+    #[test]
+    fn hdr_sources_name_their_format() {
+        fn with_video(edit: impl Fn(&mut VideoInfo)) -> Source {
+            let mut source = probed("a.mkv", &[]);
+            if let Probe::Ready(meta) = &mut source.probe {
+                edit(meta.video.as_mut().unwrap());
+            }
+            source
+        }
+        assert_eq!(with_video(|_| ()).hdr_label(), "SDR");
+        let pq = with_video(|video| video.hdr = true);
+        assert_eq!(pq.hdr_label(), "HDR10");
+        assert_eq!(pq.video_label(), "HEVC 1920x1080 HDR10");
+        let hlg = with_video(|video| (video.hdr, video.hlg) = (true, true));
+        assert_eq!(hlg.hdr_label(), "HLG");
+    }
+
+    #[test]
+    fn the_remux_table_follows_the_selection() {
+        let mut library = Library::default();
+        assert_eq!(library.file_to_show(3), 0);
+        for name in ["a.mkv", "b.mkv", "c.mkv"] {
+            library.sources.push(probed(name, &[]));
+        }
+        assert_eq!(library.file_to_show(1), 1);
+        library.sources[1].selected = false;
+        assert_eq!(library.file_to_show(1), 0);
+        assert_eq!(library.file_to_show(2), 2);
+        library.sources[0].selected = false;
+        library.sources[2].selected = false;
+        // Nothing selected: the file last shown stays, as long as it exists.
+        assert_eq!(library.file_to_show(1), 1);
+        assert_eq!(library.file_to_show(9), 0);
     }
 
     #[test]

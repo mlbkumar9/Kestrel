@@ -14,23 +14,23 @@
 
 ![Kestrel Library page in the dark theme, with a folder of films loaded and two rows selected](docs/images/hero-framed.png)
 
-Kestrel 4.0 is a desktop app written in Rust with the GPUI toolkit. It drives FFmpeg and MKVToolNix on your machine. Files never leave your disk.
+Kestrel 4 is a desktop app written in Rust with the GPUI toolkit. It drives FFmpeg and MKVToolNix on your machine. Files never leave your disk.
 
-Download Kestrel 4.1 from the [v4.1.1 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.1.1), or [build it from source](#build-from-source). The [Download](#download) section says which file to pick.
+Download Kestrel 4.2 from the [v4.2.0 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.2.0), or [build it from source](#build-from-source). The [Download](#download) section says which file to pick.
 
 ## Download
 
-Get the files from the [v4.1.1 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.1.1). Pick one per system:
+Get the files from the [v4.2.0 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.2.0). Pick one per system:
 
 | System | File | Notes |
 |---|---|---|
-| Windows 11 | `Kestrel-v4.1.1-windows-x64.zip` | Unzip and run `Kestrel.exe`. FFmpeg and mkvmerge are bundled in the `tools` folder. |
-| Windows 11 | `Kestrel-v4.1.1-windows-x64.msi` | Installer with the same bundled tools. |
-| Windows 11 | `Kestrel-v4.1.1-windows-x64.exe` | The program alone. Install FFmpeg and MKVToolNix yourself. |
-| macOS, Apple silicon | `Kestrel-v4.1.1-macos-aarch64.zip` | Ad-hoc signed, so Gatekeeper asks before the first launch. Uses FFmpeg and MKVToolNix from the system. |
-| macOS, Intel | `Kestrel-v4.1.1-macos-x86_64.zip` | Same as above. |
-| Linux | `Kestrel-v4.1.1-linux-x64.tar.gz` | Uses FFmpeg and MKVToolNix from the system. |
-| Windows 11, earlier app | `Kestrel-v4.1.1-legacy-egui-windows-x64.zip` | The egui app, kept for reference. |
+| Windows 11 | `Kestrel-v4.2.0-windows-x64.zip` | Unzip and run `Kestrel.exe`. FFmpeg and mkvmerge are bundled in the `tools` folder. |
+| Windows 11 | `Kestrel-v4.2.0-windows-x64.msi` | Installer with the same bundled tools. |
+| Windows 11 | `Kestrel-v4.2.0-windows-x64.exe` | The program alone. Install FFmpeg and MKVToolNix yourself. |
+| macOS, Apple silicon | `Kestrel-v4.2.0-macos-aarch64.zip` | Ad-hoc signed, so Gatekeeper asks before the first launch. Uses FFmpeg and MKVToolNix from the system. |
+| macOS, Intel | `Kestrel-v4.2.0-macos-x86_64.zip` | Same as above. |
+| Linux | `Kestrel-v4.2.0-linux-x64.tar.gz` | Uses FFmpeg and MKVToolNix from the system. |
+| Windows 11, earlier app | `Kestrel-v4.2.0-legacy-egui-windows-x64.zip` | The egui app, kept for reference. |
 
 `SHA256SUMS.txt` lists the checksum of every file. Compare it with `Get-FileHash <file>` on Windows or `sha256sum <file>` elsewhere.
 
@@ -47,13 +47,17 @@ Get the files from the [v4.1.1 release](https://github.com/mlbkumar9/Kestrel/rel
 
 ## Quality metrics
 
-The Metrics page scores an encode against its source frame by frame with FFmpeg's `libvmaf`, `psnr`, `ssim` and `xpsnr` filters. Pick one reference and as many encodes as you like, press **Run**, and read VMAF (mean, minimum and 1% low), PSNR, SSIM and XPSNR for each file. Every FFmpeg command is kept in a log. The steps are in [docs/USAGE.md](docs/USAGE.md#metrics).
+The Metrics page scores an encode against its source frame by frame with FFmpeg's `libvmaf`, `psnr`, `ssim` and `xpsnr` filters. Pick one reference and as many encodes as you like, press **Run**, and read VMAF (mean, minimum and 1% low), PSNR, SSIM and XPSNR for each file. A graph shows every frame's score and can be zoomed down to a few frames. Every FFmpeg command is kept in a log. The steps are in [docs/USAGE.md](docs/USAGE.md#metrics).
 
 ![Metrics page after a run: one reference and three x265 encodes at CRF 18, 24 and 30, with the FFmpeg command log open](docs/images/metrics.png)
 
 The results table from that run, enlarged:
 
 ![Close-up of the Metrics results table: VMAF 88.06, 84.98 and 80.90 for CRF 18, 24 and 30, with PSNR, SSIM and XPSNR](docs/images/zoom-metrics-results.png)
+
+The per-frame graph, zoomed in:
+
+![Per-frame VMAF graph of three encodes, zoomed in, with the score of each encode at the frame under the pointer](docs/images/metrics-graph.png)
 
 ## A closer look
 
@@ -209,7 +213,7 @@ The egui app (`cargo run -p kestrel-media --release`) and the Python scripts sti
 
 ## Roadmap
 
-Kestrel 4.1 adds quality metrics: VMAF, PSNR, SSIM and XPSNR for an encode against its source, on the Metrics page. See [docs/USAGE.md](docs/USAGE.md#metrics) and [docs/ROADMAP.md](docs/ROADMAP.md).
+Kestrel 4.2 adds per-frame graphs to the quality metrics of 4.1, and video thumbnails. See [docs/USAGE.md](docs/USAGE.md#metrics) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Credits
 

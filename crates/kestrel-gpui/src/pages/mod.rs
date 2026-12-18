@@ -3,6 +3,7 @@
 mod activity;
 mod library;
 mod metrics;
+mod metrics_graph;
 mod queue;
 mod remux;
 mod settings;

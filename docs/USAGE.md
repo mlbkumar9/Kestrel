@@ -22,12 +22,17 @@ The Metrics page measures how close an encode is to its source, frame by frame, 
 3. To measure only part of the clips, enter **Range start (s)** and **Range length (s)**. Leave them empty for the whole clip.
 4. Press **Run**. Each file shows its own progress bar, and **Cancel** stops the run.
 5. The table lists VMAF (mean, minimum and 1% low), PSNR, SSIM and XPSNR per file. PSNR and XPSNR are in dB, with identical frames held at 100 dB. XPSNR combines the Y, U and V planes as (4Y + U + V) / 6 in the error domain, because FFmpeg logs the planes separately.
-6. **Export per-frame CSV** writes one file per encode into a folder you choose, **Export summary CSV** one row per encode, and **Export worst frames (PNG)** the lowest-VMAF frames (lowest PSNR when VMAF is off) as `<name>_frame<N>.png`. **Worst frames** sets how many. Frame numbers start at 0 and count from the start of the range.
-7. **FFmpeg commands** shows every command that ran. The same lines go to Activity.
+6. The **Per frame** graph under the table draws one line per encode. Pick the metric, then zoom with `Ctrl` and the mouse wheel or with **Zoom in** and **Zoom out**, and drag to move along the clip. A double click or **Whole clip** shows everything again. Point at the graph to read each file's score at that frame, and click a file in the legend to hide its line. The graph draws the first 8 files of a run.
+7. **Export per-frame CSV** writes one file per encode into a folder you choose, **Export summary CSV** one row per encode, and **Export worst frames (PNG)** the lowest-VMAF frames (lowest PSNR when VMAF is off) as `<name>_frame<N>.png`. **Worst frames** sets how many. Frame numbers start at 0 and count from the start of the range.
+8. **FFmpeg commands** shows every command that ran. The same lines go to Activity.
 
 The results table, enlarged:
 
 ![Close-up of the results table with VMAF, PSNR, SSIM and XPSNR for three encodes](images/zoom-metrics-results.png)
+
+The per-frame graph, zoomed in, with the pointer on one frame:
+
+![Per-frame VMAF graph of three encodes, zoomed in, with the score of each encode at the frame under the pointer](images/metrics-graph.png)
 
 Reference and encode should have the same frame rate and cover the same part of the video. Kestrel resets both timelines to start at zero and lines up frames by timestamp, so an encode with extra leading frames or a different cut scores low.
 

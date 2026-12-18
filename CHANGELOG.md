@@ -1,5 +1,26 @@
 # Changelog
 
+## [4.2.0] - 2026-12-18
+
+Kestrel 4.2 draws quality metrics frame by frame and fixes display faults left over from 4.1.
+
+### Added
+- Per-frame graph on the Metrics page: one line per encode for VMAF, PSNR, SSIM or XPSNR. Ctrl and the mouse wheel (or the buttons) zoom, dragging moves along the clip, a double click shows the whole clip, and the legend gives each file's score at the frame under the pointer. Click a file in the legend to hide its line. Long clips keep their lowest and highest frames at every zoom level, so a single bad frame stays visible. The graph draws the first 8 files of a run; the table and the CSV files cover all of them.
+- Library and Transcode show a frame of each video instead of a blank tile
+
+### Changed
+- HDR sources are labelled `HDR10` or `HLG` instead of `HDR`
+
+### Fixed
+- The Remux file picker and the track table always show the same file after the Library selection changes
+- The video encoder list has room for long names such as `H.265 (QSV) (not available)`
+- The Remux track table keeps its codec, title and order columns readable, and scrolls sideways in a narrow window
+- Long file names in the Library and Transcode lists end in an ellipsis, and the Library shows the full name in a tooltip
+- Long lists in the Library and the Remux track table scroll to their last row instead of being cut off at the window height
+- The Library table scrolls sideways in a narrow window, so every column stays readable
+- Preview and thumbnail files are readable only by the current user on macOS and Linux
+- The Fast decode label on the Video tab is no longer cut off
+
 ## [4.1.1] - 2026-11-21
 
 ### Changed
