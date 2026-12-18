@@ -14,20 +14,25 @@ use crate::state::format::tool_version;
 use crate::state::remux::{CHARSETS, FileEdits, TrackKind, source_ids, track_rows};
 use crate::widgets::{
     BtnKind, Col, TagKind, body_row, button, card, chip, field, field_label, header_row, icon,
-    mono, page_title, section, section_title, segmented, tag,
+    mono, page_title, scroll_table, section, section_title, segmented, tag,
 };
 
 const COLS: [Col; 9] = [
-    Col::fixed(64.0),
-    Col::fixed(44.0),
-    Col::fixed(96.0),
+    Col::fixed(58.0),
+    Col::fixed(38.0),
+    Col::fixed(88.0),
     Col::grow(1.2),
-    Col::fixed(104.0),
-    Col::grow(2.0),
-    Col::fixed(76.0),
-    Col::fixed(76.0),
-    Col::fixed(72.0),
+    Col::fixed(92.0),
+    Col::grow(1.0),
+    Col::fixed(78.0),
+    Col::fixed(74.0),
+    // Both arrow buttons of a row.
+    Col::fixed(92.0),
 ];
+
+/// Narrowest the track table gets before it scrolls sideways. It leaves the codec 130 px and the
+/// title 110 px.
+const TABLE_WIDTH: f32 = 760.0;
 
 const CONTAINERS: [Container; 4] = [
     Container::Mkv,
@@ -183,9 +188,7 @@ impl Kestrel {
     pub fn render_remux(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme();
         let selected_files = self.library.selected();
-        if self.remux_file >= self.library.sources.len() {
-            self.remux_file = selected_files.first().copied().unwrap_or(0);
-        }
+        self.remux_file = self.library.file_to_show(self.remux_file);
 
         // Language cards.
         let audio_input = self.field_text(
@@ -268,7 +271,16 @@ impl Kestrel {
         // Tracks table for one file.
         let file = self.library.sources.get(self.remux_file).cloned();
         let meta = file.as_ref().and_then(|source| source.metadata().cloned());
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut rows: Vec<AnyElement> = vec![
+            header_row(
+                &t,
+                &COLS,
+                &[
+                    "Keep", "#", "Type", "Codec", "Language", "Title", "Default", "Forced", "Order",
+                ],
+            )
+            .into_any_element(),
+        ];
         let mut edit_count = 0usize;
         if let (Some(file), Some(meta)) = (&file, &meta) {
             let edits = self.remux.edits_for(&file.path, meta).clone();
@@ -325,9 +337,14 @@ impl Kestrel {
                         .text_color(t.faint)
                         .into_any_element(),
                     tag(row.kind.label(), kind, &t).into_any_element(),
-                    mono(row.codec.clone()).truncate().into_any_element(),
+                    div()
+                        .id(("rmx-codec", index))
+                        .min_w_0()
+                        .tooltip(crate::widgets::overlay::tooltip(row.codec.clone()))
+                        .child(mono(row.codec.clone()).truncate())
+                        .into_any_element(),
                     div().w_full().child(language).into_any_element(),
-                    div().w_full().child(title).into_any_element(),
+                    div().flex_1().min_w_0().child(title).into_any_element(),
                     self.check_box(
                         cx,
                         format!("rmx-def-{index}"),
@@ -437,7 +454,7 @@ impl Kestrel {
                         .child(mono(added.codec_label()).truncate())
                         .into_any_element(),
                     div().w_full().child(language).into_any_element(),
-                    div().w_full().child(title).into_any_element(),
+                    div().flex_1().min_w_0().child(title).into_any_element(),
                     self.check_box(
                         cx,
                         format!("rmx-add-def-{added_index}"),
@@ -602,18 +619,11 @@ impl Kestrel {
                             .on_click(cx.listener(|this, _, _, cx| this.pick(Pick::Audio, cx))),
                     ),
             );
-        let tracks_empty = rows.is_empty();
+        let tracks_empty = rows.len() == 1; // only the header
         let tracks = card(&t)
             .overflow_hidden()
             .child(tracks_header)
-            .child(header_row(
-                &t,
-                &COLS,
-                &[
-                    "Keep", "#", "Type", "Codec", "Language", "Title", "Default", "Forced", "Order",
-                ],
-            ))
-            .children(rows)
+            .child(scroll_table("rmx-table", TABLE_WIDTH, rows))
             .when(tracks_empty, |this| {
                 this.child(
                     div()

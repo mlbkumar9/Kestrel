@@ -22,6 +22,8 @@ pub const LENGTHS_SECONDS: [f64; 3] = [15.0, 30.0, 60.0];
 
 /// Width of the comparison stills.
 const STILL_WIDTH: u32 = 640;
+/// Width of the file list thumbnails, sharp on high-DPI screens.
+const THUMBNAIL_WIDTH: u32 = 160;
 
 static NEXT_PREVIEW: AtomicUsize = AtomicUsize::new(0);
 
@@ -213,12 +215,13 @@ pub fn run_preview(
         &request.ffmpeg,
         &request.input,
         segment.start_seconds + midpoint,
+        STILL_WIDTH,
         &source_path,
     )
     .map(|()| source_path)
     .map_err(|error| still_errors.push(format!("source: {error}")))
     .ok();
-    let encoded_still = frame_png(&request.ffmpeg, &file, midpoint, &encoded_path)
+    let encoded_still = frame_png(&request.ffmpeg, &file, midpoint, STILL_WIDTH, &encoded_path)
         .map(|()| encoded_path)
         .map_err(|error| still_errors.push(format!("encoded: {error}")))
         .ok();
@@ -331,8 +334,29 @@ pub(crate) fn progress_seconds(line: &str) -> Option<f64> {
     Some(micros.max(0) as f64 / 1_000_000.0)
 }
 
-/// Writes one frame of `input` at `at_seconds` as a PNG at most [`STILL_WIDTH`] wide.
-fn frame_png(ffmpeg: &Path, input: &Path, at_seconds: f64, output: &Path) -> Result<(), String> {
+/// Cuts a small PNG for the file lists, a tenth of the way in to miss black openings. It lives
+/// in [`preview_directory`] until the app exits.
+pub fn thumbnail(ffmpeg: &Path, input: &Path, duration: Option<f64>) -> Result<PathBuf, String> {
+    let directory = preview_directory();
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    let id = NEXT_PREVIEW.fetch_add(1, Ordering::Relaxed);
+    let output = directory.join(format!("thumbnail-{id}.png"));
+    let at = duration
+        .filter(|duration| duration.is_finite())
+        .map_or(0.0, |duration| duration * 0.1);
+    frame_png(ffmpeg, input, at, THUMBNAIL_WIDTH, &output)?;
+    Ok(output)
+}
+
+/// Writes one frame of `input` at `at_seconds` as a PNG at most `width` wide.
+fn frame_png(
+    ffmpeg: &Path,
+    input: &Path,
+    at_seconds: f64,
+    width: u32,
+    output: &Path,
+) -> Result<(), String> {
     let result = tools::command(ffmpeg)
         .args([
             "-nostdin",
@@ -346,7 +370,7 @@ fn frame_png(ffmpeg: &Path, input: &Path, at_seconds: f64, output: &Path) -> Res
             "-frames:v",
             "1",
             "-vf",
-            &format!("scale='min(iw,{STILL_WIDTH})':-2"),
+            &format!("scale='min(iw,{width})':-2"),
         ])
         .arg(output)
         .stdin(Stdio::null())

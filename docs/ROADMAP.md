@@ -41,11 +41,17 @@ Also in 4.1:
 - An automated upgrade test from v4.0.0 in CI.
 - The Library codec label and the Destination and Folder fields are no longer cut off.
 
+## 4.2
+
+- Per-frame metric graphs with zoom, a frame readout and one line per encode.
+- Video thumbnails in Library and Transcode.
+- `HDR10` and `HLG` labels.
+- Display fixes in Library, Remux and Transcode.
+
 ## Later
 
 Candidates, not scheduled.
 
-- Per-frame metric graphs you can zoom (4.1 exports the per-frame numbers as CSV).
 - A type refresh with Geist and Geist Mono.
 - A light-theme top bar screenshot for the docs.
 - Tool path overrides.

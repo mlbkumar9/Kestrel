@@ -47,13 +47,17 @@ Get the files from the [v4.1.1 release](https://github.com/mlbkumar9/Kestrel/rel
 
 ## Quality metrics
 
-The Metrics page scores an encode against its source frame by frame with FFmpeg's `libvmaf`, `psnr`, `ssim` and `xpsnr` filters. Pick one reference and as many encodes as you like, press **Run**, and read VMAF (mean, minimum and 1% low), PSNR, SSIM and XPSNR for each file. Every FFmpeg command is kept in a log. The steps are in [docs/USAGE.md](docs/USAGE.md#metrics).
+The Metrics page scores an encode against its source frame by frame with FFmpeg's `libvmaf`, `psnr`, `ssim` and `xpsnr` filters. Pick one reference and as many encodes as you like, press **Run**, and read VMAF (mean, minimum and 1% low), PSNR, SSIM and XPSNR for each file. A graph shows every frame's score and can be zoomed down to a few frames. Every FFmpeg command is kept in a log. The steps are in [docs/USAGE.md](docs/USAGE.md#metrics).
 
 ![Metrics page after a run: one reference and three x265 encodes at CRF 18, 24 and 30, with the FFmpeg command log open](docs/images/metrics.png)
 
 The results table from that run, enlarged:
 
 ![Close-up of the Metrics results table: VMAF 88.06, 84.98 and 80.90 for CRF 18, 24 and 30, with PSNR, SSIM and XPSNR](docs/images/zoom-metrics-results.png)
+
+The per-frame graph, zoomed in:
+
+![Per-frame VMAF graph of three encodes, zoomed in, with the score of each encode at the frame under the pointer](docs/images/metrics-graph.png)
 
 ## A closer look
 
@@ -209,7 +213,7 @@ The egui app (`cargo run -p kestrel-media --release`) and the Python scripts sti
 
 ## Roadmap
 
-Kestrel 4.1 adds quality metrics: VMAF, PSNR, SSIM and XPSNR for an encode against its source, on the Metrics page. See [docs/USAGE.md](docs/USAGE.md#metrics) and [docs/ROADMAP.md](docs/ROADMAP.md).
+Kestrel 4.2 adds per-frame graphs to the quality metrics of 4.1, and video thumbnails. See [docs/USAGE.md](docs/USAGE.md#metrics) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Credits
 

@@ -45,6 +45,8 @@ pub struct VideoInfo {
     pub fps: Option<f64>,
     pub bit_depth: Option<u8>,
     pub hdr: bool,
+    /// The HDR transfer is HLG rather than PQ (HDR10).
+    pub hlg: bool,
     pub interlaced: Option<bool>,
     pub ffprobe_index: Option<u64>,
 }
@@ -376,6 +378,7 @@ pub fn parse_metadata_json(json: &str) -> Result<MediaMetadata, String> {
                             .as_u64()
                             .and_then(|depth| u8::try_from(depth).ok()),
                         hdr: false,
+                        hlg: false,
                         interlaced: None,
                         ffprobe_index: None,
                     });
@@ -457,6 +460,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaMetadata, String> {
                             stream["color_transfer"].as_str(),
                             Some("smpte2084" | "arib-std-b67")
                         ),
+                        hlg: stream["color_transfer"].as_str() == Some("arib-std-b67"),
                         interlaced: match stream["field_order"].as_str() {
                             Some("progressive") => Some(false),
                             Some("unknown") | None => None,
@@ -497,6 +501,7 @@ fn merge_video_info(video: &mut VideoInfo, probe: &VideoInfo) {
     video.fps = probe.fps.or(video.fps);
     video.bit_depth = probe.bit_depth.or(video.bit_depth);
     video.hdr = probe.hdr;
+    video.hlg = probe.hlg;
     video.interlaced = probe.interlaced.or(video.interlaced);
     video.ffprobe_index = probe.ffprobe_index.or(video.ffprobe_index);
 }
@@ -1061,6 +1066,21 @@ mod tests {
     }
 
     #[test]
+    fn hlg_and_pq_transfers_are_told_apart() {
+        for (transfer, expected) in [
+            ("smpte2084", (true, false)),
+            ("arib-std-b67", (true, true)),
+            ("bt709", (false, false)),
+        ] {
+            let json = format!(
+                r#"{{"streams":[{{"codec_type":"video","codec_name":"hevc","color_transfer":"{transfer}"}}]}}"#
+            );
+            let video = parse_ffprobe_json(&json).unwrap().video.unwrap();
+            assert_eq!((video.hdr, video.hlg), expected, "{transfer}");
+        }
+    }
+
+    #[test]
     fn probe_video_fields_override_or_fill_mkvmerge_video_fields() {
         let mut video = VideoInfo {
             codec_id: "hevc".to_owned(),
@@ -1069,6 +1089,7 @@ mod tests {
             fps: None,
             bit_depth: Some(8),
             hdr: true,
+            hlg: true,
             interlaced: None,
             ffprobe_index: None,
         };
@@ -1081,6 +1102,7 @@ mod tests {
                 fps: Some(23.976),
                 bit_depth: Some(10),
                 hdr: false,
+                hlg: false,
                 interlaced: Some(false),
                 ffprobe_index: Some(2),
             },
@@ -1090,7 +1112,7 @@ mod tests {
         assert_eq!(video.height, Some(720));
         assert_eq!(video.fps, Some(23.976));
         assert_eq!(video.bit_depth, Some(10));
-        assert!(!video.hdr);
+        assert!(!video.hdr && !video.hlg);
         assert_eq!(video.interlaced, Some(false));
         assert_eq!(video.ffprobe_index, Some(2));
 
@@ -1110,6 +1132,7 @@ mod tests {
                 fps: Some(24.0),
                 bit_depth: None,
                 hdr: false,
+                hlg: false,
                 interlaced: None,
                 ffprobe_index: None,
             },

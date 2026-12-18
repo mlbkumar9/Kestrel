@@ -297,7 +297,7 @@ impl Kestrel {
                                 .hover(move |s| s.bg(t.hover))
                         }
                     })
-                    .child(thumb(&t))
+                    .child(thumb(source.thumbnail.as_deref(), &t))
                     .child(
                         div()
                             .flex()
@@ -389,7 +389,7 @@ impl Kestrel {
                 tags.push(
                     tag(
                         hdr,
-                        if hdr == "HDR" {
+                        if hdr != "SDR" {
                             TagKind::Warn
                         } else {
                             TagKind::Plain
@@ -1027,7 +1027,9 @@ impl Kestrel {
                 false,
                 move |this, index, _| this.form.pick_encoder(&options, index),
             ),
-        );
+        )
+        // Names such as "H.265 10-bit (NVENC) (not available)" need two columns.
+        .col_span(2);
         if form.copy_video {
             return div().child(
                 section(&t, true)
@@ -1216,11 +1218,6 @@ impl Kestrel {
                 },
             ),
         );
-        let fast_decode_label = if form.encoder.supports_fast_decode() {
-            "Fast decode"
-        } else {
-            "Fast decode (x264, x265, SVT-AV1)"
-        };
         let preset_row = if form.has_presets() {
             div()
                 .mt(px(10.0))
@@ -1254,13 +1251,22 @@ impl Kestrel {
                     .child(tune_select)
                     .child(profile_select)
                     .child(level_select)
-                    .child(div().flex().items_end().child(self.fcheck(
-                        cx,
-                        "tr-fast-decode",
-                        fast_decode_label,
-                        form.fast_decode && form.encoder.supports_fast_decode(),
-                        |this, on| this.form.fast_decode = on,
-                    ))),
+                    .child(
+                        div()
+                            .id("tr-fast-decode-cell")
+                            .flex()
+                            .items_end()
+                            .tooltip(crate::widgets::overlay::tooltip(
+                                "For x264, x265 and SVT-AV1",
+                            ))
+                            .child(self.fcheck(
+                                cx,
+                                "tr-fast-decode",
+                                "Fast decode",
+                                form.fast_decode && form.encoder.supports_fast_decode(),
+                                |this, on| this.form.fast_decode = on,
+                            )),
+                    ),
             )
             .child(div().mt(px(14.0)).child(advanced));
         div()

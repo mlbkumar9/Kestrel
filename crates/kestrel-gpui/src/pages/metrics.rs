@@ -566,6 +566,7 @@ impl Kestrel {
             }
             scroll_table("met-table", 700.0, table_rows).into_any_element()
         };
+        let graph = self.render_metric_graph(cx);
         let export_button = |id: &'static str, text: &'static str| {
             button(id, &t, BtnKind::Default, true)
                 .child(icon("download", 12.0, t.text))
@@ -689,6 +690,7 @@ impl Kestrel {
             .child(card(&t).p(px(16.0)).child(files))
             .child(card(&t).p(px(16.0)).child(options))
             .child(card(&t).child(table))
+            .children(graph)
             .child(exports)
             .child(log)
             .into_any_element()

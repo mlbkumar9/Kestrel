@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod format;
 pub mod library;
+pub mod metric_graph;
 pub mod metrics;
 pub mod nav;
 pub mod persist;

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::metric_graph::GraphState;
 use kestrel_core::metrics::{
     FileReport, MODEL_4K, MODEL_HD, MetricRange, MetricsControl, MetricsError, MetricsOutcome,
     MetricsProgress, MetricsSettings, VmafModel,
@@ -186,6 +187,8 @@ pub struct MetricsState {
     pub overall: f32,
     pub outcome: Option<MetricsOutcome>,
     pub show_log: bool,
+    /// What the per-frame graph shows.
+    pub graph: GraphState,
     /// Bumped by every start, so a late event of an old run is recognised.
     run: u64,
     control: Option<Arc<MetricsControl>>,
@@ -204,6 +207,7 @@ impl Default for MetricsState {
             overall: 0.0,
             outcome: None,
             show_log: false,
+            graph: GraphState::default(),
             run: 0,
             control: None,
         }
@@ -285,6 +289,7 @@ impl MetricsState {
         self.file_progress = vec![0.0; self.distorted.len()];
         self.overall = 0.0;
         self.outcome = None;
+        self.graph.reset();
         (self.run, control)
     }
 

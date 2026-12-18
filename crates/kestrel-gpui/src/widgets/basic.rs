@@ -1,5 +1,6 @@
 //! Stateless building blocks: icons, buttons, tags, cards, labels, kbd hints, status dots.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
@@ -276,8 +277,8 @@ pub fn progress_bar(percent: f32, ok: bool, height: f32, t: &Theme) -> Div {
         )
 }
 
-/// Placeholder thumbnail used in file lists.
-pub fn thumb(t: &Theme) -> Div {
+/// Thumbnail used in file lists: a frame of the video, or a plain tile until there is one.
+pub fn thumb(image: Option<&Path>, t: &Theme) -> Div {
     let (from, to) = if t.light {
         (0xD9DCE3, 0xF1F2F5)
     } else {
@@ -290,9 +291,18 @@ pub fn thumb(t: &Theme) -> Div {
         .rounded(px(5.0))
         .border_1()
         .border_color(t.line2)
+        .overflow_hidden()
         .bg(gpui::linear_gradient(
             135.0,
             gpui::linear_color_stop(gpui::rgb(from), 0.0),
             gpui::linear_color_stop(gpui::rgb(to), 1.0),
         ))
+        .children(image.map(|path| {
+            gpui::img(gpui::ImageSource::Resource(gpui::Resource::Path(
+                Arc::from(path),
+            )))
+            .size_full()
+            .rounded(px(4.0))
+            .object_fit(gpui::ObjectFit::Cover)
+        }))
 }

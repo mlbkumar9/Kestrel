@@ -63,6 +63,11 @@ pub enum UiEvent {
         result: Box<Result<MediaMetadata, String>>,
         chapters: Vec<ChapterRow>,
     },
+    /// A frame of a library file was cut for its thumbnail, or could not be.
+    Thumbnail {
+        path: PathBuf,
+        image: Option<PathBuf>,
+    },
     Picked {
         purpose: Pick,
         paths: Vec<PathBuf>,
@@ -597,6 +602,10 @@ impl Kestrel {
                 }
                 self.run_debug_queue(cx);
             }
+            UiEvent::Thumbnail { path, image } => {
+                self.inflight = self.inflight.saturating_sub(1);
+                self.library.set_thumbnail(&path, image);
+            }
             UiEvent::AddedProbed { path, result } => {
                 self.inflight = self.inflight.saturating_sub(1);
                 match result {
@@ -803,19 +812,37 @@ impl Kestrel {
         let mkvmerge = self.tools.mkvmerge.as_ref().map(|tool| tool.path.clone());
         let ffprobe = self.tools.ffprobe.as_ref().map(|tool| tool.path.clone());
         let sender = self.ui_tx.clone();
-        self.inflight += paths.len();
+        let ffmpeg = self.tools.ffmpeg.as_ref().map(|tool| tool.path.clone());
+        self.inflight += paths.len() * if ffmpeg.is_some() { 2 } else { 1 };
         std::thread::spawn(move || {
+            // Thumbnails wait until every file is read, so they never hold up the metadata.
+            let mut read = Vec::new();
             for path in paths {
                 let result = mkv::read_metadata(mkvmerge.as_deref(), ffprobe.as_deref(), &path);
                 let chapters = match (&result, &ffprobe) {
                     (Ok(meta), Some(ffprobe)) if meta.has_chapters => read_chapters(ffprobe, &path),
                     _ => Vec::new(),
                 };
+                let duration = result
+                    .as_ref()
+                    .ok()
+                    .filter(|meta| meta.video.is_some())
+                    .map(|meta| meta.duration);
+                read.push((path.clone(), duration));
                 let _ = sender.send(UiEvent::Probed {
                     path,
                     result: Box::new(result),
                     chapters,
                 });
+            }
+            let Some(ffmpeg) = ffmpeg else {
+                return;
+            };
+            for (path, duration) in read {
+                let image = duration.and_then(|duration| {
+                    kestrel_core::preview::thumbnail(&ffmpeg, &path, duration).ok()
+                });
+                let _ = sender.send(UiEvent::Thumbnail { path, image });
             }
         });
         self.ensure_poller(cx);

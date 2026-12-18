@@ -14,10 +14,10 @@ use crate::widgets::{
 
 const COLS: [Col; 8] = [
     Col::fixed(44.0),
-    Col::grow(2.2),
+    Col::grow(2.2).min(200.0),
     Col::fixed(84.0),
-    // Wide enough for "HEVC 10b 3840x2160 HDR" in the 12 px mono face.
-    Col::grow(1.6).min(232.0),
+    // Wide enough for "HEVC 10b 3840x2160 HDR10" at 12 px.
+    Col::grow(1.6).min(244.0),
     Col::grow(1.9),
     Col::grow(1.4),
     Col::fixed(96.0).right(),
@@ -208,14 +208,27 @@ impl Kestrel {
                         .flex()
                         .items_center()
                         .gap(px(10.0))
+                        .flex_1()
                         .min_w_0()
-                        .child(thumb(&t))
+                        .child(thumb(source.thumbnail.as_deref(), &t))
                         .child(
                             div()
+                                .id(("lib-name", index))
+                                .relative()
+                                .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(source.name.clone()),
+                                .h(px(20.0))
+                                .tooltip(crate::widgets::overlay::tooltip(source.name.clone()))
+                                // Text keeps the size it is first measured at, so the ellipsis
+                                // needs a parent whose width is already settled.
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(source.name.clone()),
+                                ),
                         )
                         .into_any_element(),
                     tag(source.ext.clone(), TagKind::Plain, &t).into_any_element(),
