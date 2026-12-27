@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [4.3.0] - 2026-12-27
+
+Kestrel 4.3 can encode to a target VMAF, scores finished files, and shows the size and time of every job.
 
 ### Added
 - Target VMAF. With an x265 or SVT-AV1 encoder, the Video tab can aim for a VMAF score instead of a CRF. Kestrel test-encodes samples of the source, picks a CRF that just reaches the score and encodes the file with it. A size limit stops a job that would come out too large. Activity shows every CRF that was tested and its score. For SDR video, or HDR tone-mapped to SDR.
@@ -33,6 +35,7 @@
 - Activity shows local time on macOS and Linux
 - In small windows the Transcode tabs, quality controls and preset row fit, and the Start, Remux and Add to queue buttons stay in view while their panel scrolls
 - Long names, paths and settings in list boxes, the top bar and the Queue table end in an ellipsis instead of being cut off
+- Long paths in notifications wrap instead of running out of the window
 - The video encoder is no longer marked "(not available)" while Kestrel is still detecting encoders
 
 ## [4.2.0] - 2026-12-18

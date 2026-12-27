@@ -48,7 +48,7 @@ Also in 4.1:
 - `HDR10` and `HLG` labels.
 - Display fixes in Library, Remux and Transcode.
 
-## Next release
+## 4.3
 
 - Target VMAF for x265 and SVT-AV1: pick a score, and Kestrel finds the CRF.
 - A quality table for a batch or a season: the VMAF of every finished file.
@@ -56,6 +56,7 @@ Also in 4.1:
 - No empty window while Kestrel starts.
 - Queue fixes: stopping one job, adding jobs during a run, closing during a run.
 - Frame-accurate metrics between MP4 and MKV files.
+- The search box stays in one place, and small windows show every control.
 
 ## Later
 
@@ -64,7 +65,6 @@ Candidates, not scheduled.
 - Target VMAF scene by scene, so hard scenes get more bits and easy ones fewer.
 - Target VMAF for H.266 (VVenC) and AV2, once their encoders are ready for everyday use.
 - A type refresh with Geist and Geist Mono.
-- A light-theme top bar screenshot for the docs.
 - Tool path overrides.
 - Watch folders that process new files automatically.
 - Signed and notarised macOS builds, Linux packages, and a signed Windows installer.

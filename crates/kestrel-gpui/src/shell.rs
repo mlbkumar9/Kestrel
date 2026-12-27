@@ -1041,8 +1041,8 @@ impl Kestrel {
                         blur_radius: px(24.0),
                         spread_radius: px(0.0),
                     }])
-                    .child(dot(color))
-                    .child(div().text_color(t.text).child(toast.text.clone()))
+                    .child(dot(color).flex_none())
+                    .child(div().min_w_0().text_color(t.text).child(toast.text.clone()))
             }))
             .into_any_element()
     }
