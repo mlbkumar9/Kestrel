@@ -6,7 +6,8 @@
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
              Description="Kestrel $(var.Version) Setup" />
     <!-- An older Kestrel is removed and replaced in the same run. Settings and presets are in %APPDATA% and are not touched. -->
-    <MajorUpgrade AllowSameVersionUpgrades="yes"
+    <!-- The old version is removed inside the transaction, so a cancelled or failed upgrade puts it back. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of Kestrel is already installed." />
     <Upgrade Id="{BBA02AAF-78CA-41E3-8586-B84B471755ED}">
       <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="$(var.Version)" IncludeMaximum="no"

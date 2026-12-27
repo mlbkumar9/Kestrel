@@ -56,6 +56,28 @@ Assert-That (-not (Test-Path -LiteralPath $programFolder)) "nothing is left in $
 Assert-That ((Invoke-Msiexec 'custom.log' '/i', "`"$first`"", "INSTALLFOLDER=`"$folder`"", 'ADDLOCAL=ProductFeature,DesktopFeature') -eq 0) `
     'silent install into another folder with only the desktop shortcut'
 Assert-That ((Test-Path -LiteralPath $desktop) -and -not (Test-Path -LiteralPath $startMenu)) 'only the desktop shortcut is there'
+
+# An upgrade that stops after the old version was removed must bring it back. This copy of the MSI fails on purpose.
+$failing = Join-Path $OutputDirectory 'failing.msi'
+Copy-Item -LiteralPath $second -Destination $failing
+$installer = New-Object -ComObject WindowsInstaller.Installer
+$database = $installer.OpenDatabase($failing, 1)
+foreach ($query in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('StopOnPurpose', 19, 'Stopped on purpose')",
+    "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('StopOnPurpose', 6599)") {
+    $view = $database.OpenView($query)
+    $view.Execute()
+    $view.Close()
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+}
+$database.Commit()
+foreach ($object in $database, $installer) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+$exitCode = Invoke-Msiexec 'failed-upgrade.log' '/i', "`"$failing`""
+Assert-That ($exitCode -eq 1603) "an upgrade stops half way (exit code $exitCode)"
+$log = Get-Content -LiteralPath (Join-Path $OutputDirectory 'failed-upgrade.log') -Raw
+Assert-That ($log -match 'Action ended [^\r\n]*RemoveExistingProducts\. Return value 1' -and $log.Contains('Stopped on purpose')) `
+    'it stopped after the old version was removed'
+Assert-That ((Test-Path -LiteralPath (Join-Path $folder 'Kestrel.exe')) -and (Test-Path -LiteralPath $desktop)) 'the old version is back'
+
 Assert-That ((Invoke-Msiexec 'upgrade.log' '/i', "`"$second`"") -eq 0) 'silent upgrade'
 Assert-That (Test-Path -LiteralPath (Join-Path $folder 'Kestrel.exe')) 'the upgrade keeps the folder'
 Assert-That (-not (Test-Path -LiteralPath $programFolder)) "the upgrade puts nothing in $programFolder"

@@ -36,6 +36,8 @@ There is nothing else to download. The included tools go into Kestrel's own fold
   <String Id="InstallDirDlgTitle">{\WixUI_Font_Title}Install folder</String>
   <String Id="InstallDirDlgDescription">Click Next to use this folder, or Change to pick another.</String>
 
+  <String Id="InstallDirDlgFolderLabel">Kestrel gets a folder of its own. If you pick another folder, Setup adds a Kestrel folder inside it.</String>
+
   <String Id="KestrelShortcutsTitle">{\WixUI_Font_Title}Shortcuts</String>
   <String Id="KestrelShortcutsDescription">Choose where Kestrel should appear</String>
   <String Id="KestrelShortcutsHead">Create a shortcut:</String>

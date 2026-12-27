@@ -1,6 +1,6 @@
 <#
 Clicks through the setup wizard of the Windows installer the way a person would, saves a picture of every page and
-checks the result:
+checks the result (first it cancels, and checks that nothing is installed):
   1. new install into another folder, with both shortcuts, then "Open Kestrel now";
   2. the same MSI again: remove Kestrel, and check that nothing is left;
   3. upgrade of an older MSI that was installed in another folder: the folder is kept and one Kestrel remains.
@@ -61,7 +61,7 @@ public static class Win {
     }
     public static IntPtr[] Dialogs() {
         var found = new List<IntPtr>();
-        EnumWindows((window, _) => { if (IsWindowVisible(window) && ClassOf(window) == "MsiDialogCloseClass") found.Add(window); return true; }, IntPtr.Zero);
+        EnumWindows((window, _) => { if (IsWindowVisible(window) && ClassOf(window).StartsWith("MsiDialog")) found.Add(window); return true; }, IntPtr.Zero);
         return found.ToArray();
     }
     public static IntPtr[] Children(IntPtr parent) {
@@ -131,6 +131,19 @@ function Push-Button($Page, [string]$Label) {
     Start-Sleep -Milliseconds 300
 }
 
+# Cancel must ask first on every page, and No must go back to the same page.
+function Test-Cancel($Page, [string]$Picture) {
+    Push-Button $Page 'Cancel'
+    $question = Wait-Page 'Are you sure you want to cancel' $Picture
+    Push-Button $question 'No'
+    $deadline = (Get-Date).AddSeconds(10)
+    while (-not [Win]::IsWindowEnabled($Page.Window)) {
+        if ((Get-Date) -gt $deadline) { throw 'the page stays inactive after No' }
+        Start-Sleep -Milliseconds 100
+    }
+    Write-Host 'ok: Cancel asks first'
+}
+
 function Test-Ticked($Page, [string]$Label) {
     [Win]::Send((Find-Control $Page 'Button' $Label), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq [IntPtr]1 # BM_GETCHECK
 }
@@ -191,36 +204,55 @@ function Assert-Removed([string]$Folder) {
 
 Assert-That (@(Get-KestrelEntry).Count -eq 0) 'no Kestrel is installed before the test'
 
+Write-Host "`n== 0. Cancel =="
+$setup = Start-Wizard $NewMsi 'cancel.log'
+Push-Button (Wait-Page 'Setup will install Kestrel') 'Next'
+Push-Button (Wait-Page 'What you can do') 'Cancel'
+Push-Button (Wait-Page 'Are you sure you want to cancel' '14-cancel') 'Yes'
+Push-Button (Wait-Page 'was interrupted' '15-cancelled') 'Finish'
+Assert-That ($setup.WaitForExit(60000) -and $setup.ExitCode -eq 1602) 'setup ended as cancelled'
+Assert-That (@(Get-KestrelEntry).Count -eq 0) 'nothing was installed'
+
 Write-Host "`n== 1. New install through the wizard =="
-$folder = Join-Path $env:SystemDrive 'Apps\My Kestrel'
+$parent = Join-Path $env:SystemDrive 'My Apps'
+$folder = Join-Path $parent 'Kestrel'
+$otherReadme = Join-Path $parent 'README.md'
+New-Item -ItemType File -Force -Path $otherReadme -Value 'not from Kestrel' | Out-Null
 $setup = Start-Wizard $NewMsi 'new-install.log'
 $page = Wait-Page 'Setup will install Kestrel' '1-welcome'
+Test-Cancel $page
 Push-Button $page 'Next'
 $page = Wait-Page 'What you can do' '2-about'
+Test-Cancel $page
 Push-Button $page 'Next'
 $page = Wait-Page 'I &accept the licence terms' '3-licence'
+Test-Cancel $page
 Assert-That (-not [Win]::IsWindowEnabled((Find-Control $page 'Button' 'Next'))) 'Next waits until the licence is accepted'
 Push-Button $page 'I accept the licence terms'
 Push-Button $page 'Next'
-$page = Wait-Page 'Install Kestrel to:' '4-folder'
+$page = Wait-Page 'Kestrel gets a folder of its own' '4-folder'
+Test-Cancel $page
 Assert-That ((Get-Folder $page) -eq $programFolder) "a new install suggests $programFolder"
 [Win]::Click((Find-Control $page 'Edit'))
-[System.Windows.Forms.SendKeys]::SendWait("^a$folder")
-Assert-That ((Get-Folder $page) -eq $folder) 'another folder can be typed'
+[System.Windows.Forms.SendKeys]::SendWait("^a$parent")
+Assert-That ((Get-Folder $page) -eq $parent) 'another folder can be typed'
 Push-Button $page 'Next'
 $page = Wait-Page 'Create a shortcut' '5-shortcuts'
+Test-Cancel $page
 Assert-That (Test-Ticked $page 'In the Start menu') 'the Start menu shortcut is ticked'
 Assert-That (-not (Test-Ticked $page 'On the desktop')) 'the desktop shortcut is not ticked'
 Push-Button $page 'On the desktop'
 Push-Button $page 'Next'
 $page = Wait-Page 'Click Install to start' '6-ready'
-Assert-That ($page.Text.Contains($folder)) "the last page before the install names the chosen folder ($($page.Text))"
+Test-Cancel $page
+Assert-That ($page.Text.Contains($folder)) "the last page before the install names the Kestrel folder inside the chosen one ($($page.Text))"
 Push-Button $page 'Install'
 [void](Wait-Page 'Installing Kestrel' '7-progress')
 $page = Wait-Page 'Setup is finished' '8-finished' 600
 Push-Button $page 'Finish'
 Wait-Wizard $setup
 Assert-Installed $folder
+Assert-That ((Get-Content -LiteralPath $otherReadme -Raw) -eq 'not from Kestrel') 'a README.md in the chosen folder is not touched'
 $shell = New-Object -ComObject WScript.Shell
 foreach ($shortcut in $startMenu, $desktop) {
     Assert-That (Test-Path -LiteralPath $shortcut) "created $shortcut"
@@ -251,7 +283,7 @@ Push-Button (Wait-Page 'What you can do') 'Next'
 $page = Wait-Page 'I &accept the licence terms'
 Push-Button $page 'I accept the licence terms'
 Push-Button $page 'Next'
-$page = Wait-Page 'Install Kestrel to:' '13-upgrade-folder'
+$page = Wait-Page 'Kestrel gets a folder of its own' '13-upgrade-folder'
 Assert-That ((Get-Folder $page) -eq $folder) "the upgrade suggests the folder of the installed Kestrel (found $(Get-Folder $page))"
 Push-Button $page 'Next'
 $page = Wait-Page 'Create a shortcut'

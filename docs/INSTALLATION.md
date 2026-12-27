@@ -23,7 +23,7 @@ The Windows zip and MSI need no separate FFmpeg or MKVToolNix install. The other
 Open `Kestrel-v4.3.0-windows-x64.msi`. The wizard shows what Kestrel does and needs, the licence, the install folder and the shortcuts, then installs Kestrel for all users of the computer. Windows asks for administrator approval. The file is not signed, so Windows may also say that the publisher is unknown.
 
 - **Requirements:** 64-bit Windows 11. Setup also accepts Windows 10 version 1903 or later, where Kestrel is untested. FFmpeg and mkvmerge are part of the installer and go into Kestrel's own `tools` folder. Nothing is downloaded, and other copies of these tools are left alone.
-- **Upgrade:** run the new installer over the old version. It finds the installed Kestrel, suggests the same folder and replaces it. Settings and presets are in `%APPDATA%\kestrel` and are kept.
+- **Upgrade:** run the new installer over the old version. It finds the installed Kestrel, suggests the same folder and replaces it. If you cancel, the old version is put back. Settings and presets are in `%APPDATA%\kestrel` and are kept.
 - **Repair or remove:** run the same installer again, or remove Kestrel in Windows Settings, Apps, Installed apps.
 
 To install without the wizard, for example on several computers, run this from an administrator terminal:
@@ -116,7 +116,7 @@ cargo test --workspace
 
 `scripts/build-msi.ps1` builds the MSI with WiX Toolset 3.14 from `packaging/windows/`. Three scripts check it in `.github/workflows/ci.yml`, each on a `windows-latest` runner:
 
-- `scripts/test-msi-features.ps1`: silent install, upgrade and removal with placeholder files. An upgrade keeps the folder and the chosen shortcuts, and an older installer is refused.
+- `scripts/test-msi-features.ps1`: silent install, upgrade and removal with placeholder files. An upgrade keeps the folder and the chosen shortcuts, a failed upgrade puts the old version back, and an older installer is refused.
 - `scripts/test-msi-upgrade.ps1`: silent upgrade from the published v4.0.0 MSI. One Kestrel remains, at the new version, and the settings file and a user preset are unchanged.
 - `scripts/test-msi-wizard.ps1`: clicks through the wizard for a new install, a removal and an upgrade from the published v4.2.0 MSI. The pictures of the pages are in the `msi-wizard` artifact.
 
