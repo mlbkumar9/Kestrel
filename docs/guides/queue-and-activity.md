@@ -41,7 +41,7 @@ While the queue runs, a pill in the [top bar](getting-started.md#the-top-bar) sh
 
 ## Activity
 
-![Activity log](../images/activity.png)
+![Activity page with the details and log of a finished encode](../images/activity.png)
 
 Activity shows what each job did. The list at the top has every job that ran since you opened Kestrel, with its start time, output size and share of the original, time taken, average speed and result. It keeps them when you press **Clear finished** in the queue.
 

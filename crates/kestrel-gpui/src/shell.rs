@@ -40,11 +40,22 @@ enum PillDetail {
     Full,
 }
 
+impl PillDetail {
+    /// Width while the queue runs, whatever the file is called.
+    fn width(self) -> f32 {
+        match self {
+            Self::Compact => 144.0,
+            Self::Name => 232.0,
+            Self::Full => 324.0,
+        }
+    }
+}
+
 /// Where the parts of the header go. It follows from the window width alone, so nothing moves
-/// when the page changes or the queue starts, runs and ends.
+/// when the page changes or the queue starts, runs and ends. The search box follows the page
+/// name directly, which leaves the room on the right to the queue status and the buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HeaderLayout {
-    search_x: f32,
     search_width: f32,
     pill: PillDetail,
     /// "Add media" shows its label, not only the icon.
@@ -61,11 +72,6 @@ impl HeaderLayout {
             width if width >= 1200.0 => (PillDetail::Name, false),
             _ => (PillDetail::Compact, false),
         };
-        let pill_width = match pill {
-            PillDetail::Compact => 144.0,
-            PillDetail::Name => 232.0,
-            PillDetail::Full => 324.0,
-        };
         let captions = if MAC_TRAFFIC_LIGHTS {
             0.0
         } else {
@@ -74,11 +80,9 @@ impl HeaderLayout {
         let add = if add_label { 104.0 } else { 36.0 };
         let buttons = 2.0 * BAR_BUTTON + add + START_WIDTH + 3.0 * Self::GAP + 10.0;
         // The status always has its place kept, also while it is not shown.
-        let end = width - captions - buttons - pill_width - 2.0 * Self::GAP;
+        let end = width - captions - buttons - pill.width() - 2.0 * Self::GAP;
         let search_width = (end - HEADER_LEFT).clamp(120.0, 400.0);
-        let centred = (width - search_width) / 2.0;
         Self {
-            search_x: centred.min(end - search_width).max(HEADER_LEFT),
             search_width,
             pill,
             add_label,
@@ -539,48 +543,49 @@ impl Kestrel {
                         .w(gpui::relative(f32::from(percent as u16) / 100.0)),
                 );
             return Some(
-                pill.child(
-                    body("queue-pill")
-                        .tooltip(tooltip("Open the queue (Ctrl+4)"))
-                        .child(bar)
-                        .when(detail != PillDetail::Compact, |this| {
-                            this.child(
-                                div()
-                                    .flex_shrink()
-                                    .min_w_0()
-                                    .max_w(px(120.0))
-                                    .truncate()
-                                    .text_color(t.text)
-                                    .child(name),
-                            )
-                        })
-                        .child(mono(format!("{percent}%"), t.muted))
-                        .when(detail == PillDetail::Full && !eta.is_empty(), |this| {
-                            this.child(mono(eta, t.faint))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Queue, cx))),
-                )
-                .child(
-                    div()
-                        .id("queue-pill-pause")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .h_full()
-                        .w(px(30.0))
-                        .border_l_1()
-                        .border_color(t.line2)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(t.hover))
-                        .tooltip(tooltip(if paused {
-                            "Resume the queue"
-                        } else {
-                            "Pause the queue"
-                        }))
-                        .child(icon(if paused { "play" } else { "pause" }, 12.0, t.text))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
-                )
-                .into_any_element(),
+                pill.w(px(detail.width()))
+                    .child(
+                        body("queue-pill")
+                            .flex_1()
+                            .tooltip(tooltip("Open the queue (Ctrl+4)"))
+                            .child(bar)
+                            .when(detail != PillDetail::Compact, |this| {
+                                this.child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(t.text)
+                                        .child(crate::widgets::one_line(name)),
+                                )
+                            })
+                            .child(mono(format!("{percent}%"), t.muted))
+                            .when(detail == PillDetail::Full && !eta.is_empty(), |this| {
+                                this.child(mono(eta, t.faint))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.go(Page::Queue, cx))),
+                    )
+                    .child(
+                        div()
+                            .id("queue-pill-pause")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h_full()
+                            .w(px(30.0))
+                            .border_l_1()
+                            .border_color(t.line2)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(t.hover))
+                            .tooltip(tooltip(if paused {
+                                "Resume the queue"
+                            } else {
+                                "Pause the queue"
+                            }))
+                            .child(icon(if paused { "play" } else { "pause" }, 12.0, t.text))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
+                    )
+                    .into_any_element(),
             );
         }
         let (finished, summary) = self.queue_done?;
@@ -837,7 +842,7 @@ impl Kestrel {
                     .flex_none()
                     .items_center()
                     .h_full()
-                    .w(px(layout.search_x))
+                    .w(px(HEADER_LEFT))
                     .child(drag("header-lead").w(px(if MAC_TRAFFIC_LIGHTS { 78.0 } else { 10.0 })))
                     .child(sidebar_toggle)
                     .child(div().w(px(2.0)))
@@ -1072,15 +1077,14 @@ mod tests {
         for width in (1040..=3840).step_by(8) {
             let width = width as f32;
             let layout = HeaderLayout::new(width);
-            let end = layout.search_x + layout.search_width;
-            assert!(layout.search_x >= HEADER_LEFT, "{width}: {layout:?}");
+            let end = HEADER_LEFT + layout.search_width;
             assert!(layout.search_width >= 150.0, "{width}: {layout:?}");
             // Buttons and window controls take at least this much on the right.
-            assert!(end + 144.0 + 280.0 < width, "{width}: {layout:?}");
+            assert!(
+                end + layout.pill.width() + 280.0 < width,
+                "{width}: {layout:?}"
+            );
         }
-        // Wide windows have it in the middle.
-        let wide = HeaderLayout::new(2560.0);
-        assert_eq!(wide.search_x + wide.search_width / 2.0, 1280.0);
     }
 
     #[test]

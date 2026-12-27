@@ -286,7 +286,8 @@ impl QueueState {
             (!values.is_empty()).then(|| values.iter().sum())
         };
         LiveStats {
-            fps: sum(|reading| reading.fps),
+            // The first readings come before any frame is through.
+            fps: sum(|reading| reading.fps.filter(|fps| *fps >= 0.05)),
             speed: sum(|reading| reading.speed),
             eta_seconds: readings
                 .iter()

@@ -13,6 +13,8 @@
 - The engine, the existing-file choice and dry run are kept with each job when it is queued. Dry run no longer applies to encodes.
 - Remux writes to a `converted` folder next to each source when no destination is set. With a destination, files added with a folder keep their subfolders.
 - FFmpeg, FFprobe and MKVToolNix are looked up in the background, so the window is usable sooner
+- The search box sits on the left, right after the page name, and stays there on every page and while the queue runs
+- In windows narrower than 1340 px the sidebar folds to icons. Ctrl+B opens it.
 
 ### Fixed
 - Kestrel no longer shows an empty window before the app appears
@@ -27,6 +29,9 @@
 - "Reveal output" and "Open output folder" find outputs that were renamed because the name was taken
 - Cancelling the chapter or preset file picker no longer keeps Kestrel polling in the background
 - Activity shows local time on macOS and Linux
+- In small windows the Transcode tabs, quality controls and preset row fit, and the Start, Remux and Add to queue buttons stay in view while their panel scrolls
+- Long names, paths and settings in list boxes, the top bar and the Queue table end in an ellipsis instead of being cut off
+- The video encoder is no longer marked "(not available)" while Kestrel is still detecting encoders
 
 ## [4.2.0] - 2026-12-18
 

@@ -775,8 +775,10 @@ impl TranscodeForm {
             .filter(|choice| set.is_some_and(|set| set.supports(&choice.encoder)))
             .collect();
         if self.encoder_index(&options).is_none() {
-            let available = set.is_some_and(|set| set.supports(&self.encoder));
+            // Until the encoders are detected nothing is known to be missing.
+            let available = set.is_none_or(|set| set.supports(&self.encoder));
             let label = match (available, self.ten_bit) {
+                (true, TenBit::On) => format!("{} 10-bit", self.encoder.label()),
                 (true, _) => self.encoder.label(),
                 (false, _) => format!("{} (not available)", self.encoder.label()),
             };

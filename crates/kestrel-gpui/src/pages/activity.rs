@@ -241,19 +241,22 @@ impl Kestrel {
         card(&t)
             .flex_none()
             .max_h(px(TOP_HEIGHT))
-            .child(header_row(
-                &t,
-                &JOB_COLS,
-                &[
-                    "Started",
-                    "Job",
-                    "Type",
-                    "Size (of original)",
-                    "Time",
-                    "Speed",
-                    "Status",
-                ],
-            ))
+            .child(
+                header_row(
+                    &t,
+                    &JOB_COLS,
+                    &[
+                        "Started",
+                        "Job",
+                        "Type",
+                        "Size (of original)",
+                        "Time",
+                        "Speed",
+                        "Status",
+                    ],
+                )
+                .flex_none(),
+            )
             .child(
                 div()
                     .id("act-jobs")

@@ -36,7 +36,7 @@ The preset appears in the menu and in the palette. Kestrel saves your presets wi
 
 ## Manage presets
 
-![Preset menu in the sidebar](../images/presets-menu.png)
+![Preset menu on the Transcode page](../images/presets-menu.png)
 
 Open the preset menu with the three-dot button beside **Save as...** on the Transcode page, or right-click a preset in the sidebar. It holds:
 

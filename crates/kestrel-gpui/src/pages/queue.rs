@@ -11,7 +11,8 @@ use crate::state::format::{format_clock, format_speed};
 use crate::state::job_details::result_lines;
 use crate::state::queue::{JobStatus, QueueJob, WHEN_DONE};
 use crate::widgets::{
-    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, progress_bar, tag,
+    BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, mono_line, one_line,
+    progress_bar, tag,
 };
 
 const COLS: [Col; 7] = [
@@ -325,30 +326,35 @@ impl Kestrel {
                     div()
                         .flex()
                         .flex_col()
+                        .w_full()
                         .min_w_0()
                         .child(
                             div()
-                                .truncate()
+                                .flex()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(job.name.clone()),
+                                .child(one_line(job.name.clone())),
                         )
                         .child(match &job.status {
                             // The reason matters more than the path of a file that is not there.
-                            JobStatus::Failed(error) => div()
-                                .text_size(px(11.0))
-                                .text_color(t.bad)
-                                .truncate()
-                                .child(error.lines().next().unwrap_or_default().to_owned()),
-                            _ => mono(job.output_path().display().to_string())
-                                .text_size(px(11.0))
-                                .text_color(t.faint)
-                                .truncate(),
+                            JobStatus::Failed(error) => {
+                                div().flex().text_size(px(11.0)).text_color(t.bad).child(
+                                    one_line(error.lines().next().unwrap_or_default().to_owned())
+                                        .h(px(16.0)),
+                                )
+                            }
+                            _ => div().flex().text_color(t.faint).child(
+                                mono_line(job.output_path().display().to_string())
+                                    .text_size(px(11.0))
+                                    .h(px(16.0)),
+                            ),
                         })
                         .into_any_element(),
                     tag(job.kind.label(), TagKind::Plain, &t).into_any_element(),
-                    mono(job.summary.clone())
+                    div()
+                        .flex()
+                        .w_full()
                         .text_color(t.muted)
-                        .truncate()
+                        .child(mono_line(job.summary.clone()))
                         .into_any_element(),
                     div()
                         .w_full()
