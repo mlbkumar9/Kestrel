@@ -41,38 +41,54 @@ Get the files from the [v4.3.0 release](https://github.com/mlbkumar9/Kestrel/rel
 - **Change containers.** Write MKV, MP4, MOV or WebM. Kestrel checks every track against the target container and tells you what will be dropped before you start.
 - **Transcode with HandBrake-level controls.** Eight tabs (Summary, Dimensions, Filters, Video, Audio, Subtitles, Chapters, Tags) cover encoders, quality, crop, scaling, filters, HDR, per-track audio, burned-in subtitles and chapter names. FFmpeg does the work.
 - **Queue and presets.** Add jobs to a queue, start, pause or stop it, see how large each output is next to its original and how long it took, and read every command in the Activity log. Five built-in presets plus your own, which you can rename, duplicate, delete, import and export.
+- **Encode to a VMAF target.** Choose the score, and Kestrel finds the CRF for each file, with x265 or SVT-AV1. It can score every finished file and list the results in a table.
 - **Measure quality.** Score one or more encodes against their source with VMAF, PSNR, SSIM and XPSNR, and export the numbers and the worst frames.
 - **Preview before you commit.** Encode a 15, 30 or 60 second segment with the current settings, read its size and extrapolated full size, and play it.
 - **Batch.** Add files or whole folders. Folder inputs keep their subfolder layout in the output.
 
-## Quality metrics
-
-The Metrics page scores an encode against its source frame by frame with FFmpeg's `libvmaf`, `psnr`, `ssim` and `xpsnr` filters. Pick one reference and as many encodes as you like, press **Run**, and read VMAF (mean, minimum and 1% low), PSNR, SSIM and XPSNR for each file. A graph shows every frame's score and can be zoomed down to a few frames. Every FFmpeg command is kept in a log. The steps are in [docs/USAGE.md](docs/USAGE.md#metrics).
-
-![Metrics page after a run: one reference and three x265 encodes at CRF 18, 24 and 30, with the FFmpeg command log open](docs/images/metrics.png)
-
-The results table from that run, enlarged:
-
-![Close-up of the Metrics results table: VMAF 88.06, 84.98 and 80.90 for CRF 18, 24 and 30, with PSNR, SSIM and XPSNR](docs/images/zoom-metrics-results.png)
-
-The per-frame graph, zoomed in:
-
-![Per-frame VMAF graph of three encodes, zoomed in, with the score of each encode at the frame under the pointer](docs/images/metrics-graph.png)
-
 ## A closer look
 
-| | |
-|---|---|
-| ![Library in the light theme](docs/images/library-light.png) | ![Remux track editor](docs/images/remux-tracks.png) |
-| **Library.** Drop files or folders, see containers, codecs, languages, duration and size at a glance. | **Remux.** Edit tracks in a table: keep, language, title, default, forced. |
-| ![Transcode Video tab](docs/images/transcode-video.png) | ![Metrics page with a results table](docs/images/metrics.png) |
-| **Transcode.** Encoder, quality slider, speed preset, tune, profile and level. | **Metrics.** One reference, several encodes, four scores per file. |
-| ![Close-up of the source header chips](docs/images/zoom-source-chips.png) | ![Close-up of a long destination path shortened with an ellipsis](docs/images/zoom-destination-ellipsis.png) |
-| **Source chips.** Container, size, codec, frame rate, HDR flag, duration and file size of the selected file. | **Long paths.** A folder field shows the start and the end of the path and the full path in a tooltip. |
+### Encode to a quality target
 
-The track table of the Remux page, enlarged. Here the German audio track is dropped, the English subtitle is the default and the forced English track keeps its flag:
+Pick a VMAF score instead of a CRF. Kestrel test-encodes samples of each file, finds a CRF that just reaches the score, then encodes the whole file with it. A size limit stops a job that would come out too large. It works with x265 and SVT-AV1. See [Target VMAF](docs/guides/transcode.md#encoding-to-a-vmaf-score).
 
-![Close-up of the Remux track table with language, title, default and forced controls](docs/images/zoom-track-editor.png)
+![Quality settings on the Video tab: Target VMAF 95, largest size 80% of the source, and scoring of the finished file turned on](docs/images/target-vmaf.png)
+
+### Follow the queue
+
+Each row shows the size of the output, its share of the original and the time taken.
+
+![Queue with two finished episodes, one being encoded and one waiting](docs/images/queue.png)
+
+### See what every encode did
+
+Activity keeps the details of each job: space saved, time, speed, and the source next to the output. The FFmpeg commands are below them.
+
+![Details of one finished encode in Activity, with source and output side by side](docs/images/encode-details.png)
+
+### Check a whole season
+
+Turn on scoring, and Kestrel measures every finished file against its source. The Quality view lists the results, and you can copy or export them.
+
+![Quality table with length, size, average VMAF and the 75%, 25% and 1% scores of four episodes](docs/images/quality-table.png)
+
+### Compare encodes frame by frame
+
+The Metrics page scores encodes against one reference with VMAF, PSNR, SSIM and XPSNR. The graph shows every frame and zooms down to a few of them. Results export as CSV, and the worst frames as PNG. The steps are in [docs/USAGE.md](docs/USAGE.md#metrics).
+
+![Metrics page with three x265 encodes at CRF 18, 24 and 30: the results table and the per-frame VMAF graph](docs/images/metrics.png)
+
+### Edit tracks without re-encoding
+
+Choose languages for a whole batch, or edit one file's tracks: keep, language, title, default, forced and order.
+
+![Remux page with language chips and the track table of a film](docs/images/remux-tracks.png)
+
+### Light or dark
+
+Kestrel follows your system theme, or you can choose one.
+
+![Library page in the light theme](docs/images/library-light.png)
 
 Every page is covered in the [guides](#guides).
 

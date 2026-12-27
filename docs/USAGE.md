@@ -15,7 +15,7 @@ A short map of Kestrel 4.0. Each section links to the guide with the details. Ba
 
 The Metrics page measures how close an encode is to its source, frame by frame, with FFmpeg's `libvmaf`, `psnr`, `ssim` and `xpsnr` filters. It needs an FFmpeg build that has those filters; the build Kestrel bundles on Windows does.
 
-![Metrics page after a run: a reference, three x265 encodes, the results table and the open FFmpeg command log](images/metrics.png)
+![Metrics page after a run: a reference, three x265 encodes, the results table and the per-frame graph](images/metrics.png)
 
 1. Choose the **Reference (source)** with **Browse...**, then **Add files...** for one or more encodes. Both sides can have a different size: Kestrel scales each encode to the reference with bicubic scaling before measuring.
 2. Tick the metrics to run (VMAF, PSNR, SSIM, XPSNR; all on by default) and pick the **VMAF model**. **Auto** uses `vmaf_4k_v0.6.1` when the reference is 2160p or 3840 wide or more, and `vmaf_v0.6.1` otherwise.

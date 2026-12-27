@@ -171,6 +171,8 @@ Notes:
 
 ### Encoding to a VMAF score
 
+![Quality settings with a VMAF target of 95 and a size limit of 80%](../images/target-vmaf.png)
+
 VMAF rates how close an encode looks to its source, from 0 to 100. With **Target VMAF** you choose the score and Kestrel finds the CRF that reaches it, for each file. It works with x265 (8, 10 and 12-bit) and SVT-AV1.
 
 | Field | What it does |
@@ -188,6 +190,8 @@ When the job runs, Kestrel cuts up to five 10-second samples from the source, or
 - The job needs an FFmpeg build with the `libvmaf` filter. The Windows build that Kestrel bundles has it.
 
 ### Scoring finished files
+
+![Quality table in Activity with the scores of four episodes](../images/quality-table.png)
 
 Tick **Score the finished file with VMAF** to measure each whole file after its encode. It works with every encoder and quality mode, and is off by default because it takes extra time: FFmpeg has to decode and compare every frame.
 
