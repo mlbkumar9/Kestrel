@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texts of the setup wizard. Ids that start with "Kestrel" belong to ui.wxs, the rest replace stock WixUI texts. -->
+<WixLocalization Culture="en-us" Codepage="1252" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="KestrelDlgTitle">[ProductName] Setup</String>
+
+  <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}Welcome to Kestrel [ProductVersion] Setup</String>
+  <String Id="WelcomeDlgDescription">[WelcomeText]</String>
+  <!-- These two go through a property, so they must stay under 255 characters. -->
+  <String Id="KestrelWelcomeInstall">Setup will install Kestrel on this computer. You can choose the folder and the shortcuts on the next pages.
+
+Close Kestrel if it is open, then click Next.</String>
+  <String Id="KestrelWelcomeUpgrade">An earlier version of Kestrel is installed. Setup will replace it with this one. Your settings, presets and folder stay the same.
+
+Close Kestrel if it is open, then click Next.</String>
+
+  <String Id="KestrelAboutTitle">{\WixUI_Font_Title}About Kestrel</String>
+  <String Id="KestrelAboutDescription">What it does and what it needs</String>
+  <String Id="KestrelFeaturesHead">{\KestrelBold}What you can do</String>
+  <String Id="KestrelFeatures">-  Remux to MKV, MP4, MOV or WebM without re-encoding
+-  Transcode with x264, x265, SVT-AV1 or your graphics card, or aim for a VMAF score
+-  Add, keep, drop and label audio and subtitle tracks
+-  Compare an encode with its source: VMAF, PSNR, SSIM and XPSNR
+-  Queue whole folders and save your own presets
+
+Everything runs on this computer. No file is uploaded.</String>
+  <String Id="KestrelNeedsHead">{\KestrelBold}What it needs</String>
+  <String Id="KestrelNeeds">-  64-bit Windows: found
+-  FFmpeg [FfmpegVersion] and MKVToolNix [MkvToolnixVersion]: included in this installer
+
+There is nothing else to download. The included tools go into Kestrel's own folder and do not change other copies on this computer.</String>
+
+  <String Id="LicenseAgreementDlgTitle">{\WixUI_Font_Title}Licence</String>
+  <String Id="LicenseAgreementDlgDescription">Kestrel's licence and the licences of the included tools</String>
+  <String Id="LicenseAgreementDlgLicenseAcceptedCheckBox">I &amp;accept the licence terms</String>
+
+  <String Id="InstallDirDlgTitle">{\WixUI_Font_Title}Install folder</String>
+  <String Id="InstallDirDlgDescription">Click Next to use this folder, or Change to pick another.</String>
+
+  <String Id="KestrelShortcutsTitle">{\WixUI_Font_Title}Shortcuts</String>
+  <String Id="KestrelShortcutsDescription">Choose where Kestrel should appear</String>
+  <String Id="KestrelShortcutsHead">Create a shortcut:</String>
+  <String Id="KestrelStartMenu">In the &amp;Start menu</String>
+  <String Id="KestrelDesktop">On the &amp;desktop</String>
+  <String Id="KestrelPartsHead">{\KestrelBold}Always installed</String>
+  <String Id="KestrelParts">-  Kestrel [ProductVersion]
+-  FFmpeg and FFprobe [FfmpegVersion]
+-  mkvmerge from MKVToolNix [MkvToolnixVersion]</String>
+
+  <String Id="VerifyReadyDlgInstallText">Kestrel [ProductVersion] will be installed for all users of this computer in:
+
+[INSTALLFOLDER]
+
+Click Install to start, or Back to change something. Windows may ask for permission.</String>
+
+  <String Id="MaintenanceTypeDlgTitle">{\WixUI_Font_Title}Repair or remove Kestrel</String>
+  <String Id="MaintenanceTypeDlgDescription">Choose what to do.</String>
+  <String Id="MaintenanceTypeDlgChangeDisabledText">There is nothing to change in this version of Kestrel.</String>
+  <String Id="MaintenanceTypeDlgRemoveText">Removes Kestrel and its included tools. Your settings and presets are kept.</String>
+  <String Id="MaintenanceWelcomeDlgDescription">Kestrel [ProductVersion] is already installed. Setup can repair it or remove it. Click Next to continue.</String>
+
+  <String Id="KestrelFinishTitle">{\WixUI_Font_Bigger}Setup is finished</String>
+  <String Id="KestrelFinishInstalled">Kestrel [ProductVersion] is installed.
+
+To remove it later, open Windows Settings, Apps, Installed apps.</String>
+  <String Id="KestrelFinishMaintained">Setup has made the changes you asked for.</String>
+  <String Id="KestrelLaunch">&amp;Open Kestrel now</String>
+</WixLocalization>

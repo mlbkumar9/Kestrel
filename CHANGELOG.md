@@ -8,6 +8,7 @@ Kestrel 4.3 can encode to a target VMAF, scores finished files, and shows the si
 - Target VMAF. With an x265 or SVT-AV1 encoder, the Video tab can aim for a VMAF score instead of a CRF. Kestrel test-encodes samples of the source, picks a CRF that just reaches the score and encodes the file with it. A size limit, which counts the audio too, stops a job that would come out too large. Activity shows every CRF that was tested and its score. For SDR video, or HDR tone-mapped to SDR.
 - Quality table. With "Score the finished file with VMAF" ticked on the Video tab, Kestrel measures each whole file after its encode. Activity then has a **Quality** view that lists the length, size, average VMAF and the 75%, 25% and 1% scores of every file. Copy and Export include the table.
 - Encode details. The Queue shows the output size, its share of the original and the time taken for each job, and the expected size while a job runs. Activity lists every job since the start and opens each one: size, space saved, time, average speed and frame rate, and source against output (bit rate, duration, video, audio, subtitles). Copy and Export include these details.
+- Setup wizard for Windows. The installer now shows what Kestrel does and needs, the licence, the install folder and the shortcuts, and can open Kestrel at the end. It finds an older Kestrel, suggests its folder and replaces it, keeping settings and presets.
 - A failed job shows the reason in its Queue row
 - "Show details" in a Queue row's menu opens the job in Activity
 - Closing the window during a run asks whether to keep the queue running or to stop it
@@ -21,6 +22,7 @@ Kestrel 4.3 can encode to a target VMAF, scores finished files, and shows the si
 - In windows narrower than 1340 px the sidebar folds to icons. Ctrl+B opens it.
 
 ### Fixed
+- Kestrel starts on Windows PCs that do not have the Visual C++ Redistributable
 - Kestrel no longer shows an empty window before the app appears
 - VMAF, PSNR, SSIM and XPSNR read too low when source and encode were in different containers, such as MP4 and MKV. Their timestamps are rounded differently, so some frames were compared with a neighbouring frame.
 - "Stop" in a row's menu stops only that job. It used to end the run for jobs that were waiting.

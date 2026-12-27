@@ -98,7 +98,7 @@ jobs:
 
   windows-msi:
     name: Windows MSI installer
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     needs:
       - windows
     steps:
@@ -109,25 +109,16 @@ jobs:
         with:
           name: windows-release
           path: dist
-      - name: Install MSI tooling
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y msitools wixl
       - name: Build MSI and standalone executable
+        shell: pwsh
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          version="${version%%-*}"
-          archive="dist/Kestrel-${RELEASE_TAG}-windows-x64.zip"
-          stage="windows-stage"
-          mkdir -p "$stage"
-          unzip -q "$archive" -d "$stage"
-          ./scripts/build-msi.sh "$stage" "$version" \
-            "dist/Kestrel-${RELEASE_TAG}-windows-x64.msi"
-          cp "$stage/Kestrel.exe" \
-            "dist/Kestrel-${RELEASE_TAG}-windows-x64.exe"
+          $version = $env:RELEASE_TAG -replace '^v', '' -replace '-.*$', ''
+          $name = "dist/Kestrel-$env:RELEASE_TAG-windows-x64"
+          Expand-Archive -LiteralPath "$name.zip" -DestinationPath windows-stage
+          ./scripts/build-msi.ps1 -StageDirectory windows-stage -Version $version -OutputMsi "$name.msi"
+          Copy-Item -LiteralPath windows-stage/Kestrel.exe -Destination "$name.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-msi

@@ -25,7 +25,7 @@ Get the files from the [v4.3.0 release](https://github.com/mlbkumar9/Kestrel/rel
 | System | File | Notes |
 |---|---|---|
 | Windows 11 | `Kestrel-v4.3.0-windows-x64.zip` | Unzip and run `Kestrel.exe`. FFmpeg and mkvmerge are bundled in the `tools` folder. |
-| Windows 11 | `Kestrel-v4.3.0-windows-x64.msi` | Installer with the same bundled tools. |
+| Windows 11 | `Kestrel-v4.3.0-windows-x64.msi` | Setup wizard with the same bundled tools. Replaces an older Kestrel and keeps your settings and presets. |
 | Windows 11 | `Kestrel-v4.3.0-windows-x64.exe` | The program alone. Install FFmpeg and MKVToolNix yourself. |
 | macOS, Apple silicon | `Kestrel-v4.3.0-macos-aarch64.zip` | Ad-hoc signed, so Gatekeeper asks before the first launch. Uses FFmpeg and MKVToolNix from the system. |
 | macOS, Intel | `Kestrel-v4.3.0-macos-x86_64.zip` | Same as above. |

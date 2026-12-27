@@ -9,7 +9,7 @@ Download Kestrel 4.3 from the [v4.3.0 release](https://github.com/mlbkumar9/Kest
 | File | What it is |
 |---|---|
 | `Kestrel-v4.3.0-windows-x64.zip` | Unzip and run `Kestrel.exe`. Bundles FFmpeg and mkvmerge in `tools`. |
-| `Kestrel-v4.3.0-windows-x64.msi` | Installer with the same bundled tools. |
+| `Kestrel-v4.3.0-windows-x64.msi` | [Setup wizard](#windows-setup) with the same bundled tools. |
 | `Kestrel-v4.3.0-windows-x64.exe` | The program alone, without tools. |
 | `Kestrel-v4.3.0-macos-aarch64.zip`, `-macos-x86_64.zip` | Ad-hoc signed, so Gatekeeper prompts on first launch. FFmpeg and MKVToolNix come from the system. |
 | `Kestrel-v4.3.0-linux-x64.tar.gz` | FFmpeg and MKVToolNix come from the system. |
@@ -17,6 +17,22 @@ Download Kestrel 4.3 from the [v4.3.0 release](https://github.com/mlbkumar9/Kest
 | `SHA256SUMS.txt` | Checksums for every file above. |
 
 The Windows zip and MSI need no separate FFmpeg or MKVToolNix install. The other downloads need them on `PATH`.
+
+## Windows setup
+
+Open `Kestrel-v4.3.0-windows-x64.msi`. The wizard shows what Kestrel does and needs, the licence, the install folder and the shortcuts, then installs Kestrel for all users of the computer. Windows asks for administrator approval. The file is not signed, so Windows may also say that the publisher is unknown.
+
+- **Requirements:** 64-bit Windows 11. Setup also accepts Windows 10 version 1903 or later, where Kestrel is untested. FFmpeg and mkvmerge are part of the installer and go into Kestrel's own `tools` folder. Nothing is downloaded, and other copies of these tools are left alone.
+- **Upgrade:** run the new installer over the old version. It finds the installed Kestrel, suggests the same folder and replaces it. Settings and presets are in `%APPDATA%\kestrel` and are kept.
+- **Repair or remove:** run the same installer again, or remove Kestrel in Windows Settings, Apps, Installed apps.
+
+To install without the wizard, for example on several computers, run this from an administrator terminal:
+
+```bat
+msiexec /i Kestrel-v4.3.0-windows-x64.msi /qn
+```
+
+It adds the Start menu shortcut only. Options: `INSTALLFOLDER="D:\Apps\Kestrel"` for another folder, `ADDLOCAL=ALL` for a desktop shortcut too.
 
 ## Tools
 
@@ -96,17 +112,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-## Installer upgrade test
+## Installer tests
 
-The `msi-upgrade` job in `.github/workflows/ci.yml` runs `scripts/test-msi-upgrade.ps1` on a `windows-latest` runner. It installs the published v4.0.0 MSI, writes a settings file and a user preset to `%APPDATA%\kestrel\gpui.ron`, installs the MSI built from the current commit over it, and checks that:
+`scripts/build-msi.ps1` builds the MSI with WiX Toolset 3.14 from `packaging/windows/`. Three scripts check it in `.github/workflows/ci.yml`, each on a `windows-latest` runner:
 
-- Programs and Features lists exactly one Kestrel, at the new version;
-- `Kestrel.exe` has the new file and product version;
-- the Start menu shortcut targets the installed `Kestrel.exe`;
-- the settings and preset are unchanged;
-- `ffmpeg.exe` and `mkvmerge.exe` are installed.
+- `scripts/test-msi-features.ps1`: silent install, upgrade and removal with placeholder files. An upgrade keeps the folder and the chosen shortcuts, and an older installer is refused.
+- `scripts/test-msi-upgrade.ps1`: silent upgrade from the published v4.0.0 MSI. One Kestrel remains, at the new version, and the settings file and a user preset are unchanged.
+- `scripts/test-msi-wizard.ps1`: clicks through the wizard for a new install, a removal and an upgrade from the published v4.2.0 MSI. The pictures of the pages are in the `msi-wizard` artifact.
 
-The script installs and upgrades Kestrel for real, so run it only on a throwaway machine. The MSI UpgradeCode stays `{E110F64D-5C3D-5E2D-9B02-53217F2CAEA5}`.
+The scripts install and remove Kestrel for real, so run them only on a throwaway machine. The MSI UpgradeCode stays `{E110F64D-5C3D-5E2D-9B02-53217F2CAEA5}`.
 
 ## Earlier releases (3.x)
 
