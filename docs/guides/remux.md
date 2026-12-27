@@ -79,7 +79,7 @@ If you choose MKVToolNix for a job it cannot do, Kestrel quietly uses FFmpeg for
 
 ## Destination and name collisions
 
-- **Destination** empty means a `converted` folder next to each source. Use **Browse** to pick a folder. Folder inputs mirror their subfolders inside it. A long path is shown as `start...end` while the field is not focused, and the tooltip holds the full path.
+- **Destination** empty means a `converted` folder next to each source. Use **Browse** to pick a folder. Files you added with a folder keep their subfolders inside it. A long path is shown as `start...end` while the field is not focused, and the tooltip holds the full path.
 
 ![Close-up of the Destination field with a shortened path](../images/zoom-destination-ellipsis.png)
 - **If the output exists**:
@@ -91,7 +91,7 @@ While a job runs, Kestrel writes to a temporary partial file and renames it on s
 
 ## Dry run
 
-Tick **Dry run (log commands only)** to plan the jobs without writing media. Activity shows the commands that would run. A dry run does not prove the real job will succeed.
+Tick **Dry run (log commands only)** to plan the jobs without writing media. The option is kept with each job when you queue it. Activity shows the commands that would run. A dry run does not prove the real job will succeed.
 
 ## Running the job
 

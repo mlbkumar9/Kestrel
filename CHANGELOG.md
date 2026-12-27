@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Encode details. The Queue shows the output size, its share of the original and the time taken for each job, and the expected size while a job runs. Activity lists every job since the start and opens each one: size, space saved, time, average speed and frame rate, and source against output (bit rate, duration, video, audio, subtitles). Copy and Export include these details.
+- A failed job shows the reason in its Queue row
+- "Show details" in a Queue row's menu opens the job in Activity
+- Closing the window during a run asks whether to keep the queue running or to stop it
+
+### Changed
+- Jobs added or retried while the queue runs start when the current jobs are through
+- The engine, the existing-file choice and dry run are kept with each job when it is queued. Dry run no longer applies to encodes.
+- Remux writes to a `converted` folder next to each source when no destination is set. With a destination, files added with a folder keep their subfolders.
+- FFmpeg, FFprobe and MKVToolNix are looked up in the background, so the window is usable sooner
+
+### Fixed
+- Kestrel no longer shows an empty window before the app appears
+- VMAF, PSNR, SSIM and XPSNR read too low when source and encode were in different containers, such as MP4 and MKV. Their timestamps are rounded differently, so some frames were compared with a neighbouring frame.
+- "Stop" in a row's menu stops only that job. It used to end the run for jobs that were waiting.
+- A job stopped or removed while it waited no longer runs anyway
+- Closing Kestrel during an encode stops FFmpeg and mkvmerge and deletes the partial file
+- mkvmerge warnings and errors reach Activity
+- Command lines and messages in Activity belong to the right job when two files share a name, and are no longer marked as errors because of a word in them
+- The ETA of a two-pass encode counts both passes
+- "Save as" adds the container's extension when it is missing
+- "Reveal output" and "Open output folder" find outputs that were renamed because the name was taken
+- Cancelling the chapter or preset file picker no longer keeps Kestrel polling in the background
+- Activity shows local time on macOS and Linux
+
 ## [4.2.0] - 2026-12-18
 
 Kestrel 4.2 draws quality metrics frame by frame and fixes display faults left over from 4.1.

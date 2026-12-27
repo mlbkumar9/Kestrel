@@ -1,4 +1,3 @@
-use crate::formats;
 use crate::remux_edit::{self, TrackEdits};
 use crate::tools;
 use regex::Regex;
@@ -60,12 +59,6 @@ pub struct FileInfo {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct BatchStats {
-    pub total_files: usize,
-    pub total_size: u64,
-}
-
-#[derive(Clone, Debug, Default)]
 /// Distinct, sorted language codes grouped separately by track kind.
 pub struct AvailableLanguages {
     pub audio: Vec<String>,
@@ -93,45 +86,8 @@ pub fn is_mkv_path(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("mkv"))
 }
 
-pub fn scan_directory(directory: &Path) -> Result<Vec<FileInfo>, String> {
-    if !directory.is_dir() {
-        return Err(format!("Not a folder: {}", directory.display()));
-    }
-
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let path = entry.path();
-        if formats::is_supported_input(&path) {
-            let metadata = entry.metadata().map_err(|error| error.to_string())?;
-            if metadata.is_file() {
-                files.push(FileInfo {
-                    name: entry.file_name().to_string_lossy().into_owned(),
-                    path,
-                    size: metadata.len(),
-                    metadata: None,
-                });
-            }
-        }
-    }
-    files.sort_by_key(|file| file.name.to_lowercase());
-    Ok(files)
-}
-
-pub fn batch_stats(files: &[FileInfo]) -> BatchStats {
-    let total_size = files.iter().map(|file| file.size).sum();
-    BatchStats {
-        total_files: files.len(),
-        total_size,
-    }
-}
-
 pub fn default_output_dir(input: &Path) -> PathBuf {
     input.join("converted")
-}
-
-pub fn output_path(output_directory: &Path, input: &Path) -> PathBuf {
-    output_directory.join(input.file_name().unwrap_or_default())
 }
 
 pub fn partial_output_path(output: &Path, process_id: u32, attempt: u32) -> PathBuf {
@@ -725,49 +681,6 @@ pub fn build_ffmpeg_edit_arguments(
     remux_edit::build_ffmpeg_remux_arguments(input, output, metadata, settings)
 }
 
-pub fn build_ffmpeg_arguments(
-    input: &Path,
-    output: &Path,
-    metadata: &MediaMetadata,
-    audio_languages: &[String],
-    subtitle_languages: &[String],
-    dry_run: bool,
-) -> Result<Option<Vec<OsString>>, String> {
-    let mut audio_tracks = matching_tracks(&metadata.audio_tracks, audio_languages);
-    if audio_tracks.is_empty() && !metadata.audio_tracks.is_empty() {
-        audio_tracks = metadata.audio_tracks.iter().collect();
-    }
-    let subtitle_tracks = matching_tracks(&metadata.subtitle_tracks, subtitle_languages);
-    if dry_run {
-        return Ok(None);
-    }
-
-    let mut arguments = vec![OsString::from("-i"), input.as_os_str().to_owned()];
-    arguments.extend([OsString::from("-map"), OsString::from("0:v?")]);
-    for track in audio_tracks.iter().chain(subtitle_tracks.iter()) {
-        let index = track
-            .ffprobe_index
-            .ok_or_else(|| "FFprobe stream indices are unavailable".to_owned())?;
-        arguments.extend([OsString::from("-map"), OsString::from(format!("0:{index}"))]);
-    }
-    arguments.extend([
-        OsString::from("-map"),
-        OsString::from("0:t?"),
-        OsString::from("-c"),
-        OsString::from("copy"),
-        OsString::from("-map_metadata"),
-        OsString::from("0"),
-        OsString::from("-map_chapters"),
-        OsString::from("0"),
-        OsString::from("-progress"),
-        OsString::from("pipe:1"),
-        OsString::from("-nostats"),
-        OsString::from("-y"),
-        output.as_os_str().to_owned(),
-    ]);
-    Ok(Some(arguments))
-}
-
 /// Selects tracks by normalized language codes; an empty selection includes all tracks.
 pub fn matching_tracks<'a>(tracks: &'a [TrackInfo], languages: &[String]) -> Vec<&'a TrackInfo> {
     let languages = normalize_languages(languages);
@@ -797,24 +710,13 @@ pub fn parse_progress_line(line: &str) -> Option<u32> {
         .map(|value| value.min(100))
 }
 
-pub fn parse_ffmpeg_progress_line(line: &str, duration: Option<f64>) -> Option<u32> {
-    let duration = duration.filter(|duration| duration.is_finite() && *duration > 0.0)?;
-    let microseconds = line
-        .strip_prefix("out_time_us=")?
-        .trim()
-        .parse::<u64>()
-        .ok()?;
-    Some(((microseconds as f64 / 1_000_000.0 / duration) * 100.0).clamp(0.0, 100.0) as u32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         MediaMetadata, MkvRemuxSettings, RemuxExitOutcome, VideoInfo, build_arguments,
-        build_ffmpeg_arguments, classify_remux_exit, default_output_dir,
-        directories_resolve_to_same_path, merge_video_info, normalize_languages,
-        parse_ffmpeg_progress_line, parse_ffprobe_json, parse_metadata_json, parse_progress_line,
-        partial_output_path, paths_resolve_to_same_file, selected_tracks,
+        classify_remux_exit, default_output_dir, directories_resolve_to_same_path,
+        merge_video_info, normalize_languages, parse_ffprobe_json, parse_metadata_json,
+        parse_progress_line, partial_output_path, paths_resolve_to_same_file, selected_tracks,
     };
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -893,25 +795,6 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(mkv.iter().any(|arg| arg == "--no-audio"));
-        let ffmpeg = super::build_ffmpeg_arguments(
-            Path::new("source.mkv"),
-            Path::new("out.mkv"),
-            &MediaMetadata {
-                audio_tracks: vec![],
-                subtitle_tracks: vec![],
-                ..metadata
-            },
-            &[],
-            &[],
-            false,
-        )
-        .unwrap()
-        .unwrap();
-        assert!(
-            ffmpeg
-                .windows(2)
-                .any(|args| args[0] == "-map" && args[1] == "0:v?")
-        );
     }
 
     #[test]
@@ -1180,80 +1063,10 @@ mod tests {
     }
 
     #[test]
-    fn builds_ffmpeg_stream_copy_arguments_with_absolute_indices() {
-        let metadata = parse_ffprobe_json(include_str!("../tests/fixtures/ffprobe-identify.json"))
-            .expect("fixture should parse");
-        let arguments = build_ffmpeg_arguments(
-            Path::new("source.mkv"),
-            Path::new("out/source.mkv"),
-            &metadata,
-            &["eng".to_owned()],
-            &["spa".to_owned()],
-            false,
-        )
-        .expect("arguments should build")
-        .expect("not a dry run")
-        .iter()
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-
-        assert!(arguments.windows(2).any(|pair| pair == ["-map", "0:v?"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["-map", "0:1"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["-map", "0:5"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["-map", "0:t?"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["-c", "copy"]));
-        assert!(
-            arguments
-                .windows(2)
-                .any(|pair| pair == ["-map_metadata", "0"])
-        );
-        assert!(
-            arguments
-                .windows(2)
-                .any(|pair| pair == ["-map_chapters", "0"])
-        );
-        assert!(
-            arguments
-                .windows(2)
-                .any(|pair| pair == ["-progress", "pipe:1"])
-        );
-        assert!(arguments.iter().any(|argument| argument == "-nostats"));
-        assert!(arguments.iter().any(|argument| argument == "-y"));
-        assert_eq!(arguments.last().map(String::as_str), Some("out/source.mkv"));
-    }
-
-    #[test]
-    fn parses_ffmpeg_progress_from_format_duration() {
-        assert_eq!(
-            parse_ffmpeg_progress_line("out_time_us=5000000", Some(10.0)),
-            Some(50)
-        );
-        assert_eq!(
-            parse_ffmpeg_progress_line("out_time_us=20000000", Some(10.0)),
-            Some(100)
-        );
-        assert_eq!(
-            parse_ffmpeg_progress_line("out_time_us=5000000", None),
-            None
-        );
-        assert_eq!(
-            parse_ffmpeg_progress_line("progress=continue", Some(10.0)),
-            None
-        );
-    }
-
-    #[test]
     fn defaults_output_to_a_converted_subfolder() {
         assert_eq!(
             default_output_dir(Path::new("/media/movies")),
             Path::new("/media/movies/converted")
-        );
-        assert_eq!(
-            super::output_path(
-                &default_output_dir(Path::new("/media/movies")),
-                Path::new("/media/movies/film.mkv")
-            ),
-            Path::new("/media/movies/converted/film.mkv")
         );
     }
 

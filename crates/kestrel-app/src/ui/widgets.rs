@@ -162,7 +162,7 @@ pub fn format_size(bytes: u64) -> String {
 
 pub fn format_duration(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 {
-        return "—".to_owned();
+        return "-".to_owned();
     }
     let seconds = seconds.round() as u64;
     let hours = seconds / 3600;
@@ -179,7 +179,7 @@ pub fn format_duration(seconds: f64) -> String {
 
 pub fn format_eta(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 {
-        return "—".to_owned();
+        return "-".to_owned();
     }
     let seconds = seconds.round() as u64;
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
