@@ -629,6 +629,8 @@ pub struct TranscodeForm {
     /// Largest video size in percent of the source; 0 sets no limit.
     pub target_max_size: u32,
     pub multipass: bool,
+    /// Measure the VMAF of the whole file once it is encoded.
+    pub score_output: bool,
     pub turbo: bool,
     /// Encoder preset name; empty for encoders without presets.
     pub preset_name: String,
@@ -727,6 +729,7 @@ impl Default for TranscodeForm {
             target_vmaf: target_quality::DEFAULT_TARGET as u32,
             target_max_size: target_quality::DEFAULT_MAX_SIZE_PERCENT as u32,
             multipass: true,
+            score_output: false,
             turbo: true,
             tune: String::new(),
             profile: String::new(),
@@ -1490,6 +1493,7 @@ impl TranscodeForm {
                 description: text(&self.tag_description),
                 comment: text(&self.tag_comment),
             },
+            score_output: self.score_output && !self.copy_video,
             track_edits: Default::default(),
         }
     }
@@ -1514,6 +1518,7 @@ impl TranscodeForm {
         self.web_optimized = settings.web_optimized;
         self.align_av = settings.align_av_start;
         self.keep_attachments = settings.keep_attachments;
+        self.score_output = settings.score_output;
         if !settings.chapter_names.is_empty() {
             for (row, name) in self.chapters.iter_mut().zip(&settings.chapter_names) {
                 row.name.clone_from(name);

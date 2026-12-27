@@ -3,13 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
+use crate::metrics::{self, EncodeScore, MetricsError};
 use crate::mkv;
 use crate::subtitles::prepare_text_subtitle;
 use crate::target_quality::{self, TargetProgress, TargetRequest, TargetStage};
 use crate::tools;
 use crate::transcode::{
-    Crop, Deinterlace, JobResources, RateControl, VideoSettings, is_text_subtitle,
-    selected_burn_in_subtitle,
+    Crop, Deinterlace, JobResources, RateControl, VideoSettings, burns_image_subtitle,
+    is_text_subtitle, selected_burn_in_subtitle, video_filter_chain_at,
 };
 
 use super::command::{PassLogs, mkvmerge_engine_eligible, prepare_chapter_names};
@@ -270,7 +271,79 @@ fn process_job(
         output,
     )
     .ok();
+    if job.settings.score_output {
+        let subtitle = burn_in.as_ref().map(|subtitle| subtitle.filename());
+        score_output(job, output, subtitle, spec, control, events, report);
+    }
     Ok(())
+}
+
+/// Measures the VMAF of the finished file. The file is good either way, so a score that cannot
+/// be had is a warning, and a stop only ends the measuring.
+fn score_output(
+    job: &JobSpec,
+    output: &Path,
+    subtitle: Option<&str>,
+    spec: &QueueSpec,
+    control: &WorkerControl,
+    events: &Events,
+    report: &mut JobReport,
+) {
+    let VideoSettings::Encode(encode) = &job.settings.video else {
+        return;
+    };
+    let hdr = job.metadata.video.as_ref().is_some_and(|video| video.hdr);
+    let guard = control.begin_search(job.id);
+    let mut shown = None;
+    let scored = if hdr && !encode.tone_map_to_sdr {
+        Err("VMAF rates SDR video only".to_owned().into())
+    } else if burns_image_subtitle(&job.metadata, &job.settings) {
+        Err("image subtitles were burned into the picture"
+            .to_owned()
+            .into())
+    } else if let Some(result) = &report.result {
+        video_filter_chain_at(&job.input, &job.metadata, &job.settings, subtitle, 0.0)
+            .map_err(MetricsError::Failed)
+            .and_then(|filters| {
+                let subtitle = subtitle.map(|name| std::env::temp_dir().join(name));
+                let encode = EncodeScore {
+                    source: &job.input,
+                    filters: &filters,
+                    subtitle: subtitle.as_deref(),
+                    output,
+                    result,
+                };
+                metrics::score_encode(
+                    &spec.tools,
+                    &encode,
+                    &guard.search.score,
+                    &mut |command| events.job_log(job.id, LogLevel::Info, command),
+                    &mut |fraction| {
+                        let percent = (fraction * 100.0) as u32;
+                        if shown != Some(percent) {
+                            shown = Some(percent);
+                            events.send(WorkerEvent::JobNote {
+                                job_id: job.id,
+                                text: format!("Scoring the finished file, {percent}%"),
+                            });
+                        }
+                    },
+                )
+            })
+    } else {
+        Err("the finished file could not be read".to_owned().into())
+    };
+    match scored {
+        Ok(summary) => report.quality = Some(summary),
+        Err(MetricsError::Cancelled) => {
+            let text = "Scoring stopped. The encoded file is complete.".to_owned();
+            events.job_log(job.id, LogLevel::Info, text);
+        }
+        Err(MetricsError::Failed(error)) => {
+            let text = format!("The finished file was not scored: {error}");
+            events.job_log(job.id, LogLevel::Warning, text);
+        }
+    }
 }
 
 /// For a job with a VMAF target: finds the CRF and sets it as the job's rate control.

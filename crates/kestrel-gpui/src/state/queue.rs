@@ -357,6 +357,8 @@ impl QueueState {
             WorkerEvent::JobNote { job_id, text } => {
                 if let Some(job) = self.find_mut(*job_id) {
                     job.note = Some(text.clone());
+                    // Speed and time left belong to the encode, not to what runs now.
+                    job.progress = None;
                 }
             }
             WorkerEvent::Progress { job_id, progress } => {

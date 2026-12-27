@@ -8,7 +8,7 @@ use super::queue::status_kind;
 use crate::app::Kestrel;
 use crate::state::activity::Level;
 use crate::state::format::{format_clock, format_percent, format_size, format_speed};
-use crate::state::job_details::JobRecord;
+use crate::state::job_details::{JobRecord, ScoreRow, score_total};
 use crate::widgets::{
     BtnKind, Col, TagKind, body_row, button, card, header_row, icon, label, mono, mono_line, tag,
 };
@@ -21,6 +21,16 @@ const JOB_COLS: [Col; 7] = [
     Col::fixed(90.0),
     Col::fixed(80.0),
     Col::fixed(100.0),
+];
+
+const SCORE_COLS: [Col; 7] = [
+    Col::grow(1.0),
+    Col::fixed(90.0),
+    Col::fixed(90.0),
+    Col::fixed(80.0),
+    Col::fixed(70.0),
+    Col::fixed(70.0),
+    Col::fixed(70.0),
 ];
 
 /// Most of the page's height the job list or the details may take from the log.
@@ -54,6 +64,23 @@ impl Kestrel {
                 this.activity.filter = index.checked_sub(1).and_then(|i| ids.get(i).copied());
             },
         );
+        let scored = self
+            .activity
+            .records
+            .iter()
+            .any(|job| job.score().is_some());
+        let view = (scored && self.activity.filter.is_none()).then(|| {
+            let shown = usize::from(self.activity.show_quality);
+            self.seg(
+                cx,
+                "act-view",
+                &["Jobs", "Quality"],
+                shown,
+                |this, index| {
+                    this.activity.show_quality = index == 1;
+                },
+            )
+        });
         let text = self.activity.as_text();
         let export_text = text.clone();
         let toolbar = div()
@@ -61,6 +88,7 @@ impl Kestrel {
             .items_center()
             .gap(px(8.0))
             .child(div().w(px(420.0)).child(filter))
+            .children(view)
             .child(
                 div()
                     .flex_1()
@@ -169,6 +197,7 @@ impl Kestrel {
         let top = match self.activity.shown_job() {
             Some(record) => Some(self.job_details(record)),
             None if self.activity.records.is_empty() => None,
+            None if scored && self.activity.show_quality => Some(self.score_list(cx)),
             None => Some(self.job_list(cx)),
         };
         div()
@@ -263,6 +292,63 @@ impl Kestrel {
                     .min_h_0()
                     .overflow_y_scroll()
                     .children(rows),
+            )
+            .into_any_element()
+    }
+
+    /// The VMAF of every scored encode, in the order they ran. A click shows one job.
+    fn score_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.theme();
+        let rows = self
+            .activity
+            .records
+            .iter()
+            .filter_map(|record| {
+                let row = record.score()?;
+                let cells = row
+                    .cells()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(column, text)| match column {
+                        0 => div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(text.to_owned())
+                            .into_any_element(),
+                        _ => mono(text.to_owned()).whitespace_nowrap().into_any_element(),
+                    })
+                    .collect();
+                let id = record.id;
+                Some(
+                    body_row(&t, &SCORE_COLS, cells, false)
+                        .id(SharedString::from(format!("act-score-{id}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.activity.filter = Some(id);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                )
+            })
+            .collect::<Vec<_>>();
+        card(&t)
+            .flex_none()
+            .max_h(px(TOP_HEIGHT))
+            .child(header_row(&t, &SCORE_COLS, &ScoreRow::HEADINGS).flex_none())
+            .child(
+                div()
+                    .id("act-scores")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .child(
+                mono(score_total(&self.activity.records))
+                    .flex_none()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(t.muted),
             )
             .into_any_element()
     }

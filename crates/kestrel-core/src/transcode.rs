@@ -42,6 +42,8 @@ pub struct JobSettings {
     /// Chapter names that replace the source titles, in order; empty keeps the source titles.
     pub chapter_names: Vec<String>,
     pub tags: MediaTags,
+    /// Measure the VMAF of the whole finished file against its source. Encodes only.
+    pub score_output: bool,
     /// Track edits (drop, retitle, flags, external files in `track_edits.external`) for remux
     /// (stream-copy) jobs only. Transcode jobs use `subtitles.external` for imported subtitles.
     pub track_edits: crate::remux_edit::TrackEdits,
@@ -62,6 +64,7 @@ impl Default for JobSettings {
             keep_attachments: true,
             chapter_names: Vec::new(),
             tags: MediaTags::default(),
+            score_output: false,
             track_edits: crate::remux_edit::TrackEdits::default(),
         }
     }
@@ -742,6 +745,14 @@ fn clock_shift(seconds: f64) -> Option<(String, String)> {
             format!("setpts=PTS{after}({magnitude})/TB"),
         )
     })
+}
+
+/// Whether the job draws image subtitles into the picture, which no filter chain can repeat.
+pub(crate) fn burns_image_subtitle(metadata: &MediaMetadata, settings: &JobSettings) -> bool {
+    matches!(
+        burn_source(metadata, settings),
+        Ok(Some(source)) if !matches!(source, BurnSource::EmbeddedText | BurnSource::ExternalText(_))
+    )
 }
 
 /// [`video_filter_chain`] for an encode that starts `seek_seconds` into the source. FFmpeg

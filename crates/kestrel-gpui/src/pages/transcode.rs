@@ -130,7 +130,7 @@ impl Kestrel {
         self.check(cx, id, checked, text, move |this, value, _| on(this, value))
     }
 
-    fn seg(
+    pub fn seg(
         &self,
         cx: &mut Context<Self>,
         id: &'static str,
@@ -1201,7 +1201,14 @@ impl Kestrel {
                     .child(section_title("Quality", &t).flex_none())
                     .child(div().flex_none().child(rate_seg)),
             )
-            .child(quality_body);
+            .child(quality_body)
+            .child(div().mt(px(12.0)).child(self.fcheck(
+                cx,
+                "tr-score-output",
+                "Score the finished file with VMAF (takes extra time)",
+                form.score_output,
+                |this, on| this.form.score_output = on,
+            )));
         let supports_advanced = form.encoder.supports_advanced_options();
         let advanced = self.ftext(
             cx,

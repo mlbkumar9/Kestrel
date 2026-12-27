@@ -287,3 +287,67 @@ fn stopping_a_job_ends_its_search() {
     assert!(control.wait_until_idle(Duration::from_secs(5)));
     assert!(!env.directory.join("out.mkv").exists());
 }
+
+/// A plain CRF job that asks for a score, with filters that change what the picture shows.
+fn scored_queue(env: &Env) -> QueueSpec {
+    let mut spec = queue(env, 90.0, None);
+    let settings = &mut spec.jobs[0].settings;
+    settings.score_output = true;
+    let VideoSettings::Encode(encode) = &mut settings.video else {
+        panic!("an encode");
+    };
+    encode.rate = RateControl::Native(20.0);
+    encode.crop = Crop::Custom {
+        top: 16,
+        bottom: 16,
+        left: 32,
+        right: 32,
+    };
+    encode.flip_horizontal = true;
+    spec
+}
+
+#[test]
+fn a_finished_file_is_scored_against_its_filtered_source() {
+    let Some(env) = env("score", "libx265") else {
+        return;
+    };
+    let events = worker::run_queue_blocking(scored_queue(&env));
+    let report = report(&events);
+    assert_eq!(report.error, None);
+    let quality = report.quality.as_ref().expect("a score");
+    let vmaf = quality.vmaf.expect("a VMAF score");
+    // Against the unfiltered source the flipped picture would score close to 0.
+    assert!(vmaf.mean > 90.0, "{vmaf:?}");
+    assert!(vmaf.p1 <= vmaf.p25 && vmaf.p25 <= vmaf.p75, "{vmaf:?}");
+    // Matroska's rounded timestamps can end the comparison one frame early.
+    let frames = report.frames.expect("a frame count") as usize;
+    assert!(
+        (frames - 1..=frames).contains(&quality.frames),
+        "{quality:?}"
+    );
+}
+
+#[test]
+fn stopping_while_scoring_keeps_the_finished_file() {
+    let Some(env) = env("score-stop", "libx265") else {
+        return;
+    };
+    let control = WorkerControl::default();
+    let (sender, receiver) = mpsc::channel();
+    worker::start_queue(scored_queue(&env), control.clone(), sender, Arc::new(|| {}));
+    let mut last = FileStatus::Pending;
+    let mut quality = None;
+    for event in receiver {
+        match event {
+            WorkerEvent::JobUpdated { status, .. } => last = status,
+            WorkerEvent::JobNote { text, .. } if text.starts_with("Scoring") => {
+                control.stop_job(7);
+            }
+            WorkerEvent::JobFinished { report, .. } => quality = Some(report.quality.is_some()),
+            _ => {}
+        }
+    }
+    assert_eq!((last, quality), (FileStatus::Success, Some(false)));
+    assert!(env.directory.join("out.mkv").is_file());
+}

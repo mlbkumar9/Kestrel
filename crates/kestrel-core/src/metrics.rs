@@ -197,6 +197,16 @@ pub fn build_arguments(
     distorted: &Path,
     geometry: Geometry,
 ) -> Result<Vec<OsString>, String> {
+    arguments_with_filters(settings, distorted, geometry, &[])
+}
+
+/// [`build_arguments`] with filters that the reference goes through first.
+fn arguments_with_filters(
+    settings: &MetricsSettings,
+    distorted: &Path,
+    geometry: Geometry,
+    reference_filters: &[String],
+) -> Result<Vec<OsString>, String> {
     let filters = settings.enabled_filters();
     let Some(last) = filters.len().checked_sub(1) else {
         return Err("Turn on at least one metric".to_owned());
@@ -222,7 +232,16 @@ pub fn build_arguments(
             "[0:v:0]scale={}:{}:flags=bicubic,format={pixel_format},setpts=PTS-STARTPTS[dis]",
             geometry.width, geometry.height
         ),
-        format!("[1:v:0]format={pixel_format},setpts=PTS-STARTPTS[ref]"),
+        if reference_filters.is_empty() {
+            format!("[1:v:0]format={pixel_format},setpts=PTS-STARTPTS[ref]")
+        } else {
+            format!(
+                "[1:v:0]{},scale={}:{}:flags=bicubic,format={pixel_format},setpts=PTS-STARTPTS[ref]",
+                reference_filters.join(","),
+                geometry.width,
+                geometry.height
+            )
+        },
     ];
     let count = filters.len();
     if count > 1 {
@@ -484,6 +503,10 @@ pub struct VmafStats {
     pub p1: f64,
     /// 5th percentile.
     pub p5: f64,
+    /// 25th percentile.
+    pub p25: f64,
+    /// 75th percentile.
+    pub p75: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -527,6 +550,8 @@ fn vmaf_stats(values: &[f64]) -> Option<VmafStats> {
         harmonic_mean: values.len() as f64 / inverse_sum - 1.0,
         p1: percentile(&sorted, 1.0),
         p5: percentile(&sorted, 5.0),
+        p25: percentile(&sorted, 25.0),
+        p75: percentile(&sorted, 75.0),
     })
 }
 
@@ -866,6 +891,10 @@ struct FileJob<'a> {
     distorted: &'a Path,
     geometry: Geometry,
     total_seconds: Option<f64>,
+    /// Filters the reference goes through first.
+    reference_filters: &'a [String],
+    /// Subtitle file those filters name, copied next to the logs.
+    subtitle: Option<&'a Path>,
 }
 
 fn measure_file(
@@ -876,7 +905,14 @@ fn measure_file(
 ) -> Result<FileMetrics, MetricsError> {
     let settings = job.settings;
     let scratch = Scratch::create()?;
-    let arguments = build_arguments(settings, job.distorted, job.geometry)?;
+    if let Some(subtitle) = job.subtitle
+        && let Some(name) = subtitle.file_name()
+    {
+        std::fs::copy(subtitle, scratch.0.join(name))
+            .map_err(|error| format!("Could not copy the subtitle file: {error}"))?;
+    }
+    let arguments =
+        arguments_with_filters(settings, job.distorted, job.geometry, job.reference_filters)?;
     commands.push(tools::display_command(job.ffmpeg, &arguments));
     run_ffmpeg(
         job.ffmpeg,
@@ -999,6 +1035,8 @@ pub fn run_metrics(
                     distorted: &input,
                     geometry,
                     total_seconds,
+                    reference_filters: &[],
+                    subtitle: None,
                 };
                 measure_file(&job, control, &mut commands, &mut report)
             });
@@ -1020,6 +1058,62 @@ pub fn run_metrics(
         files,
         commands,
     })
+}
+
+/// A finished encode and what it was made from.
+pub(crate) struct EncodeScore<'a> {
+    pub source: &'a Path,
+    /// The video filters of the encode, so the score rates the compression and not the filters.
+    pub filters: &'a [String],
+    /// Subtitle file the filters name.
+    pub subtitle: Option<&'a Path>,
+    pub output: &'a Path,
+    /// The finished file, probed.
+    pub result: &'a mkv::MediaMetadata,
+}
+
+/// The VMAF of a whole finished encode against its filtered source. `log` gets the command line.
+pub(crate) fn score_encode(
+    toolchain: &Toolchain,
+    encode: &EncodeScore,
+    control: &MetricsControl,
+    log: &mut dyn FnMut(String),
+    progress: &mut dyn FnMut(f64),
+) -> Result<FileSummary, MetricsError> {
+    let ffmpeg = toolchain
+        .ffmpeg
+        .as_ref()
+        .ok_or_else(|| "FFmpeg was not found".to_owned())?;
+    let video = encode.result.video.as_ref();
+    let (Some(width), Some(height)) = (
+        video.and_then(|video| video.width),
+        video.and_then(|video| video.height),
+    ) else {
+        return Err(MetricsError::Failed(
+            "The size of the finished video could not be read".to_owned(),
+        ));
+    };
+    check_filters(&ffmpeg.path, &["libvmaf"])?;
+    let output = absolute_path(encode.output)?;
+    let settings = MetricsSettings {
+        psnr: false,
+        ssim: false,
+        xpsnr: false,
+        ..MetricsSettings::new(absolute_path(encode.source)?, vec![output.clone()])
+    };
+    let job = FileJob {
+        ffmpeg: &ffmpeg.path,
+        settings: &settings,
+        distorted: &output,
+        geometry: Geometry::of_reference(width, height, video.and_then(|video| video.bit_depth)),
+        total_seconds: encode.result.duration.filter(|seconds| *seconds > 0.0),
+        reference_filters: encode.filters,
+        subtitle: encode.subtitle,
+    };
+    let mut commands = Vec::new();
+    let measured = measure_file(&job, control, &mut commands, progress);
+    commands.into_iter().for_each(log);
+    Ok(measured?.summary)
 }
 
 // ----- worst frames -----

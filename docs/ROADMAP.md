@@ -51,6 +51,7 @@ Also in 4.1:
 ## Next release
 
 - Target VMAF for x265 and SVT-AV1: pick a score, and Kestrel finds the CRF.
+- A quality table for a batch or a season: the VMAF of every finished file.
 - Encode details in Queue and Activity: size against the original, time taken, speed, bit rate, and source and output side by side.
 - No empty window while Kestrel starts.
 - Queue fixes: stopping one job, adding jobs during a run, closing during a run.
@@ -60,6 +61,7 @@ Also in 4.1:
 
 Candidates, not scheduled.
 
+- Target VMAF scene by scene, so hard scenes get more bits and easy ones fewer.
 - Target VMAF for H.266 (VVenC) and AV2, once their encoders are ready for everyday use.
 - A type refresh with Geist and Geist Mono.
 - A light-theme top bar screenshot for the docs.

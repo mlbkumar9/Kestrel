@@ -204,7 +204,7 @@ pub enum TargetStage {
 #[derive(Debug, Default)]
 pub struct TargetControl {
     encode: PreviewControl,
-    score: MetricsControl,
+    pub(crate) score: MetricsControl,
 }
 
 impl TargetControl {

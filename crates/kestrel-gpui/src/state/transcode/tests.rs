@@ -181,6 +181,7 @@ fn rich_settings() -> JobSettings {
             description: Some("A description".to_owned()),
             comment: Some("A comment".to_owned()),
         },
+        score_output: true,
         track_edits: Default::default(),
     }
 }
@@ -237,6 +238,7 @@ fn a_vmaf_target_maps_to_the_job_and_back() {
         target_vmaf: 93,
         target_max_size: 0,
         multipass: true,
+        score_output: true,
         ..TranscodeForm::default()
     };
     let settings = form.to_job_settings();
@@ -253,6 +255,7 @@ fn a_vmaf_target_maps_to_the_job_and_back() {
     assert_eq!(encode.passes, 1);
     let back = TranscodeForm::from_job_settings("x", &settings);
     assert!(back.is_target_vmaf());
+    assert!(back.score_output);
     assert_eq!((back.target_vmaf, back.target_max_size), (93, 0));
     assert!(back.video_summary().ends_with("VMAF 93"));
     // A half-typed value stays within what the search accepts.
