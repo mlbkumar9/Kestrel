@@ -492,6 +492,17 @@ pub fn middle_ellipsis(text: &str, keep: usize) -> String {
     out
 }
 
+/// Scroll offset that keeps the caret inside a field of `width`. Text that fits is not scrolled.
+fn scroll_to_caret(scroll: Pixels, caret: Pixels, text: Pixels, width: Pixels) -> Pixels {
+    if text <= width {
+        px(0.0)
+    } else if caret - scroll > width - px(2.0) {
+        caret - width + px(2.0)
+    } else {
+        scroll.min(caret)
+    }
+}
+
 /// The longest [`middle_ellipsis`] of `text` that `fits`; the lone ellipsis if none does.
 /// `text` itself is returned when it already fits.
 pub fn fit_middle_ellipsis(text: &str, fits: impl Fn(&str) -> bool) -> String {
@@ -597,18 +608,14 @@ impl Element for TextElement {
             shape(&text)
         });
 
-        let mut scroll_x = input.scroll_x;
         let cursor_x = line.x_for_index(cursor);
         let width = bounds.size.width;
-        if cursor_x - scroll_x > width - px(2.0) {
-            scroll_x = cursor_x - width + px(2.0);
-        }
-        if cursor_x < scroll_x {
-            scroll_x = cursor_x;
-        }
-        if line.width <= width || shown.is_some() {
-            scroll_x = px(0.0);
-        }
+        let editing = input.focus_handle.is_focused(window);
+        let scroll_x = if shown.is_some() || !editing {
+            px(0.0)
+        } else {
+            scroll_to_caret(input.scroll_x, cursor_x, line.width, width)
+        };
         let origin_x = bounds.left() - scroll_x;
         let (selection, cursor_quad) = if shown.is_some() {
             (None, None)
@@ -794,5 +801,16 @@ mod tests {
         assert!(shown.ends_with("Season 02"));
         assert_eq!(fit_middle_ellipsis("short", fits), "short");
         assert_eq!(fit_middle_ellipsis(path, |_| false), "\u{2026}");
+    }
+
+    #[test]
+    fn the_caret_stays_inside_the_field() {
+        let scroll = |scroll: f32, caret: f32, text: f32| {
+            scroll_to_caret(px(scroll), px(caret), px(text), px(100.0))
+        };
+        assert_eq!(scroll(30.0, 60.0, 80.0), px(0.0));
+        assert_eq!(scroll(0.0, 250.0, 250.0), px(152.0));
+        assert_eq!(scroll(152.0, 200.0, 250.0), px(152.0));
+        assert_eq!(scroll(152.0, 40.0, 250.0), px(40.0));
     }
 }
