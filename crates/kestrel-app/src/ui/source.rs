@@ -239,7 +239,7 @@ fn source_table(app: &mut KestrelApp, ui: &mut egui::Ui) {
                             metadata
                                 .duration
                                 .map(widgets::format_duration)
-                                .unwrap_or_else(|| "—".into()),
+                                .unwrap_or_else(|| "-".into()),
                         )
                         .monospace()
                         .size(10.0),
@@ -295,7 +295,7 @@ fn source_table(app: &mut KestrelApp, ui: &mut egui::Ui) {
                         if app.scan_loading {
                             cell.spinner();
                         } else {
-                            cell.label(RichText::new("—").color(theme::SUBTLE));
+                            cell.label(RichText::new("-").color(theme::SUBTLE));
                         }
                     }
                 }

@@ -933,6 +933,11 @@ impl KestrelApp {
                     percent,
                     detail,
                 } => {
+                    if status == FileStatus::Error
+                        && let Some(error) = &detail
+                    {
+                        self.push_log(error.clone());
+                    }
                     if let Some(job) = self.queue.iter_mut().find(|job| job.id == job_id) {
                         job.status = status;
                         job.percent = percent;
@@ -944,21 +949,18 @@ impl KestrelApp {
                         }
                     }
                 }
-                WorkerEvent::Progress {
-                    job_id,
-                    percent,
-                    speed,
-                    eta_seconds,
-                    ..
-                } => {
+                WorkerEvent::Progress { job_id, progress } => {
                     if let Some(job) = self.queue.iter_mut().find(|job| job.id == job_id) {
-                        job.percent = percent;
-                        if speed.is_some() {
-                            job.speed = speed;
-                        }
-                        if eta_seconds.is_some() {
-                            job.eta = eta_seconds;
-                        }
+                        job.percent = progress.percent;
+                        job.speed = progress.speed.or(job.speed);
+                        job.eta = progress.eta_seconds.or(job.eta);
+                    }
+                }
+                WorkerEvent::JobLog { text, .. } => self.push_log(text),
+                WorkerEvent::Command { display, .. } => self.push_log(display),
+                WorkerEvent::JobFinished { report, .. } => {
+                    for warning in report.warnings {
+                        self.push_log(warning);
                     }
                 }
                 WorkerEvent::Log(message) => self.push_log(message),
@@ -979,7 +981,6 @@ impl KestrelApp {
                         "Queue finished"
                     });
                 }
-                _ => {}
             }
         }
     }

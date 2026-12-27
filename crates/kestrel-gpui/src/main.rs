@@ -15,12 +15,18 @@ mod widgets;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
 
+use kestrel_core::worker::WorkerControl;
+
 use crate::app::{DebugOptions, Kestrel};
+
+/// How long quitting may wait for the queue to stop its tools and remove partial files.
+const QUIT_WAIT: Duration = Duration::from_secs(3);
 
 fn main() {
     // File paths given on the command line are added as sources at start.
@@ -61,6 +67,8 @@ fn main() {
             widgets::input::bind_keys(cx);
             actions::bind_keys(cx);
             let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+            let control = WorkerControl::default();
+            let queue = control.clone();
             let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -70,11 +78,19 @@ fn main() {
                         appears_transparent: true,
                         traffic_light_position: Some(gpui::point(px(16.0), px(19.0))),
                     }),
+                    // gpui shows a window before its first frame is drawn, which leaves an empty
+                    // outline on screen for as long as the view takes to build. It is shown below.
+                    show: false,
+                    focus: false,
                     ..Default::default()
                 },
-                move |window, cx| cx.new(|cx| Kestrel::new(window, cx, paths, debug)),
+                move |window, cx| cx.new(|cx| Kestrel::new(window, cx, paths, debug, control)),
             );
-            if let Err(error) = opened {
+            // `open_window` has built the view and drawn its first frame by now.
+            let shown = opened.and_then(|handle| {
+                handle.update(cx, |_, window, _| window.activate_window())
+            });
+            if let Err(error) = shown {
                 eprintln!("Could not open the Kestrel window: {error}");
                 cx.quit();
                 return;
@@ -87,7 +103,10 @@ fn main() {
             .detach();
             // Preview files belong to this process: remove them however the app quits. The
             // window view is already gone by the time its own quit hook would run.
-            cx.on_app_quit(|_| {
+            cx.on_app_quit(move |_| {
+                // End the running tools and give the queue a moment to delete partial files.
+                queue.stop();
+                queue.wait_until_idle(QUIT_WAIT);
                 kestrel_core::preview::remove_preview_directory();
                 async {}
             })

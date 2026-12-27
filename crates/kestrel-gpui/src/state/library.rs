@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use kestrel_core::inputs::{self, InputItem};
+use kestrel_core::inputs::{self, InputItem, SourceFile};
 use kestrel_core::mkv::{MediaMetadata, TrackInfo};
 
-use super::format::{channel_label, codec_label, format_duration, format_size};
+use super::format::{
+    audio_label, codec_label, format_duration, format_size, hdr_label, subs_label, video_label,
+};
 use super::transcode::ChapterRow;
 
 #[derive(Clone, Debug)]
@@ -19,6 +21,8 @@ pub enum Probe {
 #[derive(Clone, Debug)]
 pub struct Source {
     pub path: PathBuf,
+    /// The path below the folder it was added with, or the file name alone.
+    pub relative: PathBuf,
     pub name: String,
     pub ext: String,
     pub size: u64,
@@ -30,7 +34,7 @@ pub struct Source {
 }
 
 impl Source {
-    fn new(path: PathBuf) -> Self {
+    fn new(path: PathBuf, relative: PathBuf) -> Self {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -42,6 +46,7 @@ impl Source {
         let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
         Self {
             path,
+            relative,
             name,
             ext,
             size,
@@ -56,6 +61,14 @@ impl Source {
         match &self.probe {
             Probe::Ready(metadata) => Some(metadata),
             _ => None,
+        }
+    }
+
+    /// The path and its place below the folder it was added with, for planning outputs.
+    pub fn file(&self) -> SourceFile {
+        SourceFile {
+            path: self.path.clone(),
+            relative: self.relative.clone(),
         }
     }
 
@@ -87,88 +100,24 @@ impl Source {
     }
 
     pub fn hdr_label(&self) -> &'static str {
-        match self.metadata().and_then(|meta| meta.video.as_ref()) {
-            Some(video) if video.hlg => "HLG",
-            Some(video) if video.hdr => "HDR10",
-            _ => "SDR",
-        }
+        self.metadata().map_or("SDR", hdr_label)
     }
 
     pub fn video_label(&self) -> String {
         match &self.probe {
             Probe::Pending => "Probing...".to_owned(),
             Probe::Failed(_) => "Unreadable".to_owned(),
-            Probe::Ready(meta) => {
-                let mut parts = Vec::new();
-                if let Some(codec) = &meta.video_codec {
-                    parts.push(codec_label(codec));
-                }
-                if let Some(video) = &meta.video {
-                    if let Some(depth) = video.bit_depth.filter(|depth| *depth > 8) {
-                        parts.push(format!("{depth}b"));
-                    }
-                    if let (Some(width), Some(height)) = (video.width, video.height) {
-                        parts.push(format!("{width}x{height}"));
-                    }
-                    if video.hdr {
-                        parts.push(self.hdr_label().to_owned());
-                    }
-                }
-                if parts.is_empty() {
-                    "none".to_owned()
-                } else {
-                    parts.join(" ")
-                }
-            }
+            Probe::Ready(meta) => video_label(meta),
         }
     }
 
     pub fn audio_label(&self) -> String {
-        match self.metadata() {
-            None => "-".to_owned(),
-            Some(meta) if meta.audio_tracks.is_empty() => "none".to_owned(),
-            Some(meta) => {
-                let mut parts: Vec<String> = meta
-                    .audio_tracks
-                    .iter()
-                    .take(3)
-                    .map(|track| {
-                        let mut label = codec_label(&track.codec);
-                        let channels = channel_label(track.channels);
-                        if !channels.is_empty() {
-                            label = format!("{label} {channels}");
-                        }
-                        format!("{label} {}", track.language)
-                    })
-                    .collect();
-                if meta.audio_tracks.len() > 3 {
-                    parts.push(format!("+{}", meta.audio_tracks.len() - 3));
-                }
-                parts.join(", ")
-            }
-        }
+        self.metadata()
+            .map_or_else(|| "-".to_owned(), |meta| audio_label(meta, 3))
     }
 
     pub fn subs_label(&self) -> String {
-        match self.metadata() {
-            None => "-".to_owned(),
-            Some(meta) if meta.subtitle_tracks.is_empty() => "none".to_owned(),
-            Some(meta) => {
-                let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
-                for track in &meta.subtitle_tracks {
-                    let codec = codec_label(&track.codec);
-                    match groups.iter_mut().find(|(name, _)| *name == codec) {
-                        Some((_, languages)) => languages.push(&track.language),
-                        None => groups.push((codec, vec![&track.language])),
-                    }
-                }
-                groups
-                    .into_iter()
-                    .map(|(codec, languages)| format!("{codec} {}", languages.join(", ")))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            }
-        }
+        self.metadata().map_or_else(|| "-".to_owned(), subs_label)
     }
 
     pub fn duration_label(&self) -> String {
@@ -241,7 +190,7 @@ impl Library {
                 continue;
             }
             added.push(source.path.clone());
-            self.sources.push(Source::new(source.path));
+            self.sources.push(Source::new(source.path, source.relative));
         }
         added
     }
@@ -351,7 +300,7 @@ mod tests {
     use kestrel_core::mkv::VideoInfo;
 
     fn probed(name: &str, languages: &[&str]) -> Source {
-        let mut source = Source::new(PathBuf::from(name));
+        let mut source = Source::new(PathBuf::from(name), PathBuf::from(name));
         source.probe = Probe::Ready(Box::new(MediaMetadata {
             audio_tracks: languages
                 .iter()

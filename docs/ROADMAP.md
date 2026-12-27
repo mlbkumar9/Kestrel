@@ -48,6 +48,13 @@ Also in 4.1:
 - `HDR10` and `HLG` labels.
 - Display fixes in Library, Remux and Transcode.
 
+## Next release
+
+- Encode details in Queue and Activity: size against the original, time taken, speed, bit rate, and source and output side by side.
+- No empty window while Kestrel starts.
+- Queue fixes: stopping one job, adding jobs during a run, closing during a run.
+- Frame-accurate metrics between MP4 and MKV files.
+
 ## Later
 
 Candidates, not scheduled.

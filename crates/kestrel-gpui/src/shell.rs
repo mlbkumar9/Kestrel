@@ -10,7 +10,7 @@ use kestrel_core::transcode::{HwVendor, VideoEncoder};
 use crate::app::{Kestrel, Pick};
 use crate::state::Page;
 use crate::state::format::{format_clock, tool_version};
-use crate::theme::{PRESET_DOTS, RADIUS_CARD, hex};
+use crate::theme::{PRESET_DOTS, hex};
 use crate::widgets::overlay::tooltip;
 use crate::widgets::{BtnKind, TagKind, button, card, dot, icon, kbd, label, tag};
 
@@ -23,6 +23,83 @@ const BAR_BUTTON: f32 = 30.0;
 const CAPTION_BUTTON_WIDTH: f32 = 46.0;
 /// macOS keeps its native traffic lights, drawn over the left of the sidebar header.
 const MAC_TRAFFIC_LIGHTS: bool = cfg!(target_os = "macos");
+
+/// Width of the header left of the search box: sidebar toggle, history, name and page.
+const fn header_left(traffic_lights: bool) -> f32 {
+    if traffic_lights { 412.0 } else { 344.0 }
+}
+/// Width of the "Start queue" button, which also reads "Pause" and "Resume".
+const START_WIDTH: f32 = 112.0;
+
+/// How much the queue status in the header tells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PillDetail {
+    /// Progress and percentage.
+    Compact,
+    /// Also the file name.
+    Name,
+    /// Also the time left.
+    Full,
+}
+
+impl PillDetail {
+    /// Width while the queue runs, whatever the file is called.
+    fn width(self) -> f32 {
+        match self {
+            Self::Compact => 144.0,
+            Self::Name => 232.0,
+            Self::Full => 324.0,
+        }
+    }
+}
+
+/// Where the parts of the header go. It follows from the window width alone, so nothing moves
+/// when the page changes or the queue starts, runs and ends. The search box follows the page
+/// name directly, which leaves the room on the right to the queue status and the buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeaderLayout {
+    search_width: f32,
+    pill: PillDetail,
+    /// "Add media" shows its label, not only the icon.
+    add_label: bool,
+}
+
+impl HeaderLayout {
+    const GAP: f32 = 8.0;
+
+    fn new(width: f32) -> Self {
+        Self::for_platform(width, MAC_TRAFFIC_LIGHTS)
+    }
+
+    /// Width of the buttons on the right, with the window controls where Kestrel draws them.
+    fn right_width(add_label: bool, traffic_lights: bool) -> f32 {
+        let captions = if traffic_lights {
+            0.0
+        } else {
+            3.0 * CAPTION_BUTTON_WIDTH
+        };
+        let add = if add_label { 104.0 } else { 36.0 };
+        captions + 2.0 * BAR_BUTTON + add + START_WIDTH + 3.0 * Self::GAP + 10.0
+    }
+
+    fn for_platform(width: f32, traffic_lights: bool) -> Self {
+        let (pill, add_label) = match width {
+            width if width >= 1480.0 => (PillDetail::Full, true),
+            width if width >= 1300.0 => (PillDetail::Name, true),
+            width if width >= 1200.0 => (PillDetail::Name, false),
+            _ => (PillDetail::Compact, false),
+        };
+        // The status always has its place kept, also while it is not shown.
+        let end =
+            width - Self::right_width(add_label, traffic_lights) - pill.width() - 2.0 * Self::GAP;
+        let search_width = (end - header_left(traffic_lights)).clamp(120.0, 400.0);
+        Self {
+            search_width,
+            pill,
+            add_label,
+        }
+    }
+}
 
 fn page_icon(page: Page) -> &'static str {
     match page {
@@ -71,7 +148,7 @@ impl Kestrel {
     ) -> Stateful<Div> {
         let t = self.theme();
         let on = self.page == page;
-        let collapsed = self.collapsed;
+        let collapsed = self.sidebar_collapsed();
         div()
             .id(page.label())
             .flex()
@@ -129,7 +206,7 @@ impl Kestrel {
 
     pub fn render_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme();
-        let collapsed = self.collapsed;
+        let collapsed = self.sidebar_collapsed();
         let queue_badge = self.queue.active_count();
         let library_count = self.library.sources.len();
 
@@ -198,6 +275,7 @@ impl Kestrel {
                         .as_deref()
                         .map_or_else(|| "found".to_owned(), tool_version),
                 ),
+                None if self.detecting_tools => (t.faint, "detecting".to_owned()),
                 None => (t.bad, "missing".to_owned()),
             };
             div()
@@ -263,8 +341,7 @@ impl Kestrel {
                 t.muted,
             ))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.collapsed = !this.collapsed;
-                cx.notify();
+                this.toggle_sidebar(cx);
             }));
         let bottom = div()
             .mt_auto()
@@ -369,7 +446,9 @@ impl Kestrel {
             (
                 min.on_click(cx.listener(|_, _, window, _| window.minimize_window())),
                 max.on_click(cx.listener(|_, _, window, _| window.zoom_window())),
-                close.on_click(cx.listener(|_, _, window, _| window.remove_window())),
+                close.on_click(cx.listener(|this, _, window, cx| {
+                    this.request_close(window, cx);
+                })),
             )
         };
         div()
@@ -409,8 +488,7 @@ impl Kestrel {
     }
 
     /// Live queue status: progress while running or paused, then "Done" or "N failed".
-    /// `compact` drops the file name and ETA so the bar fits a narrow window.
-    fn queue_pill(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn queue_pill(&self, detail: PillDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme();
         let pill = div()
             .flex()
@@ -458,7 +536,7 @@ impl Kestrel {
                 "Paused".to_owned()
             } else {
                 self.queue
-                    .live
+                    .live()
                     .eta_seconds
                     .map_or_else(String::new, |eta| format!("ETA {}", format_clock(eta)))
             };
@@ -476,48 +554,49 @@ impl Kestrel {
                         .w(gpui::relative(f32::from(percent as u16) / 100.0)),
                 );
             return Some(
-                pill.child(
-                    body("queue-pill")
-                        .tooltip(tooltip("Open the queue (Ctrl+4)"))
-                        .child(bar)
-                        .when(!compact, |this| {
-                            this.child(
-                                div()
-                                    .flex_shrink()
-                                    .min_w_0()
-                                    .max_w(px(120.0))
-                                    .truncate()
-                                    .text_color(t.text)
-                                    .child(name),
-                            )
-                        })
-                        .child(mono(format!("{percent}%"), t.muted))
-                        .when(!compact && !eta.is_empty(), |this| {
-                            this.child(mono(eta, t.faint))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Queue, cx))),
-                )
-                .child(
-                    div()
-                        .id("queue-pill-pause")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .h_full()
-                        .w(px(30.0))
-                        .border_l_1()
-                        .border_color(t.line2)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(t.hover))
-                        .tooltip(tooltip(if paused {
-                            "Resume the queue"
-                        } else {
-                            "Pause the queue"
-                        }))
-                        .child(icon(if paused { "play" } else { "pause" }, 12.0, t.text))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
-                )
-                .into_any_element(),
+                pill.w(px(detail.width()))
+                    .child(
+                        body("queue-pill")
+                            .flex_1()
+                            .tooltip(tooltip("Open the queue (Ctrl+4)"))
+                            .child(bar)
+                            .when(detail != PillDetail::Compact, |this| {
+                                this.child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(t.text)
+                                        .child(crate::widgets::one_line(name)),
+                                )
+                            })
+                            .child(mono(format!("{percent}%"), t.muted))
+                            .when(detail == PillDetail::Full && !eta.is_empty(), |this| {
+                                this.child(mono(eta, t.faint))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.go(Page::Queue, cx))),
+                    )
+                    .child(
+                        div()
+                            .id("queue-pill-pause")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h_full()
+                            .w(px(30.0))
+                            .border_l_1()
+                            .border_color(t.line2)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(t.hover))
+                            .tooltip(tooltip(if paused {
+                                "Resume the queue"
+                            } else {
+                                "Pause the queue"
+                            }))
+                            .child(icon(if paused { "play" } else { "pause" }, 12.0, t.text))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
+                    )
+                    .into_any_element(),
             );
         }
         let (finished, summary) = self.queue_done?;
@@ -566,6 +645,7 @@ impl Kestrel {
 
     pub fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme();
+        let layout = HeaderLayout::new(f32::from(window.viewport_size().width));
         let captions = (!MAC_TRAFFIC_LIGHTS).then(|| self.caption_buttons(window, cx));
         // Drag regions are siblings of the controls, never their parents: the platform hit
         // test returns the first control area under the pointer, so a drag parent would
@@ -608,7 +688,7 @@ impl Kestrel {
             .bar_icon_button(
                 "toggle-sidebar",
                 "panel-left",
-                if self.collapsed {
+                if self.sidebar_collapsed() {
                     "Show sidebar (Ctrl+B)"
                 } else {
                     "Hide sidebar (Ctrl+B)"
@@ -644,11 +724,10 @@ impl Kestrel {
         let search = div()
             .id("open-palette")
             .flex()
-            .flex_shrink()
+            .flex_none()
             .items_center()
             .gap(px(8.0))
-            .w(px(360.0))
-            .min_w(px(120.0))
+            .w(px(layout.search_width))
             .h(px(BAR_BUTTON))
             .px(px(10.0))
             .rounded(px(8.0))
@@ -665,7 +744,11 @@ impl Kestrel {
                     .min_w_0()
                     .truncate()
                     .text_color(t.muted)
-                    .child("Search files, presets and actions"),
+                    .child(if layout.search_width < 300.0 {
+                        "Search"
+                    } else {
+                        "Search files, presets and actions"
+                    }),
             )
             .child(kbd("Ctrl K", &t))
             .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)));
@@ -717,6 +800,8 @@ impl Kestrel {
         let running = self.queue.running;
         let paused = self.queue.paused;
         let start = button("start-queue", &t, BtnKind::Primary, true)
+            .w(px(START_WIDTH))
+            .justify_center()
             .tooltip(tooltip(if running {
                 if paused {
                     "Resume the queue"
@@ -747,13 +832,12 @@ impl Kestrel {
         let add_media = button("add-media", &t, BtnKind::Default, true)
             .tooltip(tooltip("Add media (Ctrl+O)"))
             .child(icon("plus", 13.0, t.text))
-            .child("Add media")
+            .when(layout.add_label, |this| this.child("Add media"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.go(Page::Library, cx);
                 this.pick(Pick::Files, cx);
             }));
-        let compact = window.viewport_size().width < px(1280.0);
-        let pill = self.queue_pill(compact, cx);
+        let pill = self.queue_pill(layout.pill, cx);
         div()
             .flex()
             .flex_none()
@@ -763,13 +847,21 @@ impl Kestrel {
             .bg(t.panel)
             .border_b_1()
             .border_color(t.line)
-            .child(drag("header-lead").w(px(if MAC_TRAFFIC_LIGHTS { 78.0 } else { 10.0 })))
-            .child(sidebar_toggle)
-            .child(div().w(px(2.0)))
-            .child(back)
-            .child(forward)
-            .child(breadcrumb)
-            .child(drag("header-drag-left").flex_1().min_w(px(8.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h_full()
+                    .w(px(header_left(MAC_TRAFFIC_LIGHTS)))
+                    .child(drag("header-lead").w(px(if MAC_TRAFFIC_LIGHTS { 78.0 } else { 10.0 })))
+                    .child(sidebar_toggle)
+                    .child(div().w(px(2.0)))
+                    .child(back)
+                    .child(forward)
+                    .child(breadcrumb)
+                    .child(drag("header-drag-left").flex_1()),
+            )
             .child(search)
             .child(drag("header-drag-right").flex_1().min_w(px(8.0)))
             .child(
@@ -807,10 +899,10 @@ impl Kestrel {
                     .child(format!("Encoding{position} - {}%", job.percent))
                     .into_any_element(),
             );
-            if let Some(fps) = self.queue.live.fps {
+            if let Some(fps) = self.queue.live().fps {
                 left.push(mono(format!("{fps:.1} fps")).into_any_element());
             }
-            if let Some(eta) = self.queue.live.eta_seconds {
+            if let Some(eta) = self.queue.live().eta_seconds {
                 left.push(mono(format!("ETA {}", format_clock(eta))).into_any_element());
             }
         } else {
@@ -859,15 +951,7 @@ impl Kestrel {
     pub fn render_banners(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.theme();
         let mut banners = Vec::new();
-        let missing: Vec<&str> = [
-            ("FFmpeg", self.tools.ffmpeg.is_none()),
-            ("FFprobe", self.tools.ffprobe.is_none()),
-            ("MKVToolNix", self.tools.mkvmerge.is_none()),
-        ]
-        .into_iter()
-        .filter(|(_, missing)| *missing)
-        .map(|(name, _)| name)
-        .collect();
+        let missing = self.missing_tools();
         if !missing.is_empty() {
             let critical = self.tools.ffmpeg.is_none() || self.tools.ffprobe.is_none();
             banners.push(banner(
@@ -886,7 +970,7 @@ impl Kestrel {
                 vec![
                     button("banner-redetect", &t, BtnKind::Default, true)
                         .child("Re-detect")
-                        .on_click(cx.listener(|this, _, _, cx| this.redetect_tools(cx)))
+                        .on_click(cx.listener(|this, _, _, cx| this.detect_tools(cx)))
                         .into_any_element(),
                 ],
             ));
@@ -987,10 +1071,6 @@ fn banner(
         .into_any_element()
 }
 
-pub fn _card_radius() -> f32 {
-    RADIUS_CARD
-}
-
 /// `major.minor` of a version string: everything before the second dot.
 fn short_version(full: &str) -> &str {
     match full.match_indices('.').nth(1) {
@@ -1001,7 +1081,28 @@ fn short_version(full: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::short_version;
+    use super::{HeaderLayout, header_left, short_version};
+
+    #[test]
+    fn the_header_parts_never_overlap_at_any_window_width() {
+        // Both layouts are checked on every platform: macOS has its window buttons on the left.
+        for traffic_lights in [false, true] {
+            for width in (1040..=3840).step_by(8) {
+                let width = width as f32;
+                let layout = HeaderLayout::for_platform(width, traffic_lights);
+                let used = header_left(traffic_lights)
+                    + layout.search_width
+                    + layout.pill.width()
+                    + 2.0 * HeaderLayout::GAP
+                    + HeaderLayout::right_width(layout.add_label, traffic_lights);
+                assert!(
+                    layout.search_width >= 150.0,
+                    "{width} {traffic_lights}: {layout:?}"
+                );
+                assert!(used <= width, "{width} {traffic_lights}: {used} {layout:?}");
+            }
+        }
+    }
 
     #[test]
     fn short_version_keeps_major_and_minor() {

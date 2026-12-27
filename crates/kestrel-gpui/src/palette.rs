@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::actions::{PALETTE_CONTEXT, PaletteDown, PaletteUp};
-use crate::app::Kestrel;
+use crate::app::{Kestrel, Pick};
 use crate::state::Page;
 use crate::widgets::input::{TextEvent, TextInput};
 use crate::widgets::overlay::{overlay_panel, scrim};
@@ -300,6 +300,84 @@ impl Kestrel {
         .detach();
         window.focus(&input.focus_handle(cx));
         self.save_dialog = Some(crate::app::SaveDialog { input });
+        cx.notify();
+    }
+}
+
+impl Kestrel {
+    pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.bare = true;
+            input.height = 26.0;
+            input.font_size = 14.0;
+            input.placeholder("Type a command, file or preset");
+            input
+        });
+        cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            use crate::widgets::input::TextEvent;
+            match event {
+                TextEvent::Changed => {
+                    if let Some(palette) = &mut this.palette {
+                        palette.selected = 0;
+                    }
+                    cx.notify();
+                }
+                TextEvent::Submit => this.run_selected_palette_item(window, cx),
+            }
+        })
+        .detach();
+        window.focus(&input.focus_handle(cx));
+        self.palette = Some(PaletteState { input, selected: 0 });
+        self.open_menu = None;
+        cx.notify();
+    }
+
+    pub fn run_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        window.focus(&self.focus);
+        match command {
+            Command::AddFiles => self.pick(Pick::Files, cx),
+            Command::AddFolder => self.pick(Pick::Folder, cx),
+            Command::Go(page) => self.go(page, cx),
+            Command::Preset(index) => self.load_preset_and_open(index, cx),
+            Command::StartQueue => {
+                self.go(Page::Queue, cx);
+                self.start_queue(cx);
+            }
+            Command::TogglePause => self.toggle_pause(cx),
+            Command::ToggleTheme => self.toggle_theme(cx),
+        }
+        cx.notify();
+    }
+
+    fn run_selected_palette_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = &self.palette else {
+            return;
+        };
+        let query = palette.input.read(cx).text().to_owned();
+        let items = crate::palette::items(self, &query);
+        if let Some(item) = items.get(palette.selected.min(items.len().saturating_sub(1))) {
+            let command = item.command;
+            self.run_command(command, window, cx);
+        }
+    }
+
+    pub fn palette_move(&mut self, down: bool, cx: &mut Context<Self>) {
+        let Some(palette) = &self.palette else {
+            return;
+        };
+        let query = palette.input.read(cx).text().to_owned();
+        let count = crate::palette::items(self, &query).len();
+        if let Some(palette) = &mut self.palette
+            && count > 0
+        {
+            palette.selected = if down {
+                (palette.selected + 1) % count
+            } else {
+                (palette.selected + count - 1) % count
+            };
+        }
         cx.notify();
     }
 }

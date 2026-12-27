@@ -121,11 +121,11 @@ pub fn subtitle_plan(codec_id: &str, container: Container) -> StreamPlan {
         return match container {
             Container::Mkv => StreamPlan::Copy,
             Container::Mp4 | Container::Mov => StreamPlan::Drop(
-                "Picture-based subtitles can't be stored in MP4/MOV — burn in or choose MKV"
+                "Picture-based subtitles can't be stored in MP4/MOV; burn them in or choose MKV"
                     .to_owned(),
             ),
             Container::WebM => StreamPlan::Drop(
-                "Picture-based subtitles can't be stored in WebM — burn in or choose MKV"
+                "Picture-based subtitles can't be stored in WebM; burn them in or choose MKV"
                     .to_owned(),
             ),
         };

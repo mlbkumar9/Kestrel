@@ -32,7 +32,7 @@ The sidebar lists seven pages.
 
 The bar above every page holds, from left to right:
 
-- **Sidebar toggle** (`Ctrl B`) hides or shows the sidebar.
+- **Sidebar toggle** (`Ctrl B`) hides or shows the sidebar. In a window narrower than 1340 px the sidebar starts folded to icons.
 - **Back and forward** (`Alt Left`, `Alt Right`, or mouse buttons 4 and 5) step through the pages you visited.
 - **Breadcrumb** names the current page.
 - **Search** in the centre opens the command palette (`Ctrl K`).

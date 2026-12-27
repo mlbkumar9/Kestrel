@@ -263,7 +263,7 @@ fn summary(app: &mut KestrelApp, ui: &mut egui::Ui) {
     );
     ui.label(
         RichText::new(format!(
-            "Audio: {audio_languages} — {}",
+            "Audio: {audio_languages}: {}",
             if settings.audio.codec == AudioChoice::Passthrough {
                 "copied"
             } else {
@@ -277,7 +277,7 @@ fn summary(app: &mut KestrelApp, ui: &mut egui::Ui) {
             "Subtitles: {}",
             if settings.subtitles.include {
                 format!(
-                    "{subtitle_languages} — {}",
+                    "{subtitle_languages}: {}",
                     match settings.subtitles.burn_in {
                         BurnIn::None => "copied",
                         BurnIn::ForcedOnly => "forced tracks burned in",

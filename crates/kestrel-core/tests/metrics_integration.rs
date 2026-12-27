@@ -325,3 +325,46 @@ fn assert_png(path: &Path) {
     let bytes = fs::read(path).unwrap();
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{}", path.display());
 }
+
+/// Matroska stores 33 ms where MP4 stores 33.33 ms, so each frame has to be paired with the
+/// nearest reference frame, not with the one at or before its own time.
+#[test]
+fn an_mkv_copy_of_a_30_fps_mp4_is_compared_with_its_own_frames() {
+    let Some(env) = env("containers") else { return };
+    let source = "testsrc2=size=320x240:rate=30:duration=2";
+    ffmpeg(
+        &env,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            source,
+            "-c:v",
+            "libx264",
+            "-crf",
+            "10",
+            "-pix_fmt",
+            "yuv420p",
+            "source.mp4",
+        ],
+    );
+    ffmpeg(&env, &["-i", "source.mp4", "-c", "copy", "copy.mkv"]);
+    let settings = MetricsSettings::new(
+        env.directory.join("source.mp4"),
+        vec![env.directory.join("copy.mkv")],
+    );
+    let outcome = run(&env, &settings);
+    let summary = &outcome.files[0].outcome.as_ref().unwrap().summary;
+    // `shortest` may leave out the last frame, which ends a hair earlier in the reference.
+    assert!(summary.frames >= 59, "{} frames", summary.frames);
+    // Every frame is the same picture, so each metric is at its best on the worst frame too.
+    let worst = (
+        summary.psnr.unwrap().min,
+        summary.ssim.unwrap().min,
+        summary.xpsnr.unwrap().min,
+        summary.vmaf.unwrap().min,
+    );
+    println!("worst frame: PSNR, SSIM, XPSNR, VMAF {worst:?}");
+    assert_eq!((worst.0, worst.2), (PSNR_CAP_DB, PSNR_CAP_DB));
+    assert!(worst.1 > 0.9999 && worst.3 > 90.0, "{worst:?}");
+}

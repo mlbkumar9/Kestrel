@@ -25,7 +25,7 @@ Each queued job keeps a snapshot of its settings.
 | Web optimized (fast start) | MP4 and MOV only. Adds `-movflags +faststart` so the index sits at the start of the file and playback can begin before the download ends. On by default. |
 | Align A/V start | Pads or trims the start of re-encoded audio so it begins together with the video (`-avoid_negative_ts make_zero` plus audio padding). On by default. |
 | Passthru common metadata | Copies the source's tags (`-map_metadata 0`). Off writes none. |
-| Keep attachments (fonts, cover art) | MKV only. Copies attached files. Off by default. Attachments are not kept when a subtitle is burned in. |
+| Keep fonts and cover art | MKV only. Copies attached files. Off by default. Attachments are not kept when a subtitle is burned in. |
 | Preview | Encodes a short segment with the current settings. See [Preview](#preview). |
 
 ### Preview

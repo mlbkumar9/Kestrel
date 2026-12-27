@@ -1,5 +1,7 @@
 //! Small display helpers shared by pages and view models.
 
+use kestrel_core::mkv::MediaMetadata;
+
 pub fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
@@ -117,6 +119,113 @@ pub fn channel_label(channels: Option<u32>) -> String {
     }
 }
 
+/// HDR format of the video, or `SDR`.
+pub fn hdr_label(meta: &MediaMetadata) -> &'static str {
+    match &meta.video {
+        Some(video) if video.hlg => "HLG",
+        Some(video) if video.hdr => "HDR10",
+        _ => "SDR",
+    }
+}
+
+/// Codec, bit depth above 8, picture size and HDR format, such as `HEVC 10b 1920x1080`.
+pub fn video_label(meta: &MediaMetadata) -> String {
+    let mut parts = Vec::new();
+    if let Some(codec) = &meta.video_codec {
+        parts.push(codec_label(codec));
+    }
+    if let Some(video) = &meta.video {
+        if let Some(depth) = video.bit_depth.filter(|depth| *depth > 8) {
+            parts.push(format!("{depth}b"));
+        }
+        if let (Some(width), Some(height)) = (video.width, video.height) {
+            parts.push(format!("{width}x{height}"));
+        }
+        if video.hdr {
+            parts.push(hdr_label(meta).to_owned());
+        }
+    }
+    if parts.is_empty() {
+        "none".to_owned()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// The first `most` audio tracks with codec, channels and language, then how many are left out.
+pub fn audio_label(meta: &MediaMetadata, most: usize) -> String {
+    if meta.audio_tracks.is_empty() {
+        return "none".to_owned();
+    }
+    let mut parts: Vec<String> = meta
+        .audio_tracks
+        .iter()
+        .take(most)
+        .map(|track| {
+            let mut label = codec_label(&track.codec);
+            let channels = channel_label(track.channels);
+            if !channels.is_empty() {
+                label = format!("{label} {channels}");
+            }
+            format!("{label} {}", track.language)
+        })
+        .collect();
+    if meta.audio_tracks.len() > most {
+        parts.push(format!("+{}", meta.audio_tracks.len() - most));
+    }
+    parts.join(", ")
+}
+
+/// Subtitle languages grouped by codec, such as `SRT eng, fre; PGS eng`.
+pub fn subs_label(meta: &MediaMetadata) -> String {
+    if meta.subtitle_tracks.is_empty() {
+        return "none".to_owned();
+    }
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+    for track in &meta.subtitle_tracks {
+        let codec = codec_label(&track.codec);
+        match groups.iter_mut().find(|(name, _)| *name == codec) {
+            Some((_, languages)) => languages.push(&track.language),
+            None => groups.push((codec, vec![&track.language])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(codec, languages)| format!("{codec} {}", languages.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// A size ratio as a percentage: `31%`, or `0.4%` below one percent.
+pub fn format_percent(ratio: f64) -> String {
+    let percent = ratio * 100.0;
+    if percent > 0.0 && percent < 0.95 {
+        format!("{percent:.1}%")
+    } else {
+        format!("{percent:.0}%")
+    }
+}
+
+/// Bits per second as `8.2 Mb/s` or `640 kb/s`.
+pub fn format_bitrate(bits: f64) -> String {
+    if bits >= 1_000_000.0 {
+        format!("{:.1} Mb/s", bits / 1_000_000.0)
+    } else {
+        format!("{:.0} kb/s", bits / 1000.0)
+    }
+}
+
+/// Playback speed with two decimals when slow: `0.42x`, `1.9x`, `210x`.
+pub fn format_speed(speed: f64) -> String {
+    if speed < 1.0 {
+        format!("{speed:.2}\u{d7}")
+    } else if speed < 100.0 {
+        format!("{speed:.1}\u{d7}")
+    } else {
+        format!("{speed:.0}\u{d7}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +244,19 @@ mod tests {
         assert_eq!(format_duration(None), "-");
         assert_eq!(format_clock(862.0), "00:14:22");
         assert_eq!(format_clock(f64::NAN), "00:00:00");
+    }
+
+    #[test]
+    fn percentages_bit_rates_and_speeds() {
+        assert_eq!(format_percent(0.312), "31%");
+        assert_eq!(format_percent(1.27), "127%");
+        assert_eq!(format_percent(0.004), "0.4%");
+        assert_eq!(format_percent(0.0), "0%");
+        assert_eq!(format_bitrate(8_240_000.0), "8.2 Mb/s");
+        assert_eq!(format_bitrate(640_400.0), "640 kb/s");
+        assert_eq!(format_speed(0.42), "0.42\u{d7}");
+        assert_eq!(format_speed(1.94), "1.9\u{d7}");
+        assert_eq!(format_speed(210.4), "210\u{d7}");
     }
 
     #[test]

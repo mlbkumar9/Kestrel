@@ -40,7 +40,7 @@ Get the files from the [v4.2.0 release](https://github.com/mlbkumar9/Kestrel/rel
 - **Add subtitles and audio.** Mux external SRT, ASS, SSA, VTT and SUP files, or audio files, into a container as new tracks.
 - **Change containers.** Write MKV, MP4, MOV or WebM. Kestrel checks every track against the target container and tells you what will be dropped before you start.
 - **Transcode with HandBrake-level controls.** Eight tabs (Summary, Dimensions, Filters, Video, Audio, Subtitles, Chapters, Tags) cover encoders, quality, crop, scaling, filters, HDR, per-track audio, burned-in subtitles and chapter names. FFmpeg does the work.
-- **Queue and presets.** Add jobs to a queue, start, pause or stop it, and read every command in the Activity log. Five built-in presets plus your own, which you can rename, duplicate, delete, import and export.
+- **Queue and presets.** Add jobs to a queue, start, pause or stop it, see how large each output is next to its original and how long it took, and read every command in the Activity log. Five built-in presets plus your own, which you can rename, duplicate, delete, import and export.
 - **Measure quality.** Score one or more encodes against their source with VMAF, PSNR, SSIM and XPSNR, and export the numbers and the worst frames.
 - **Preview before you commit.** Encode a 15, 30 or 60 second segment with the current settings, read its size and extrapolated full size, and play it.
 - **Batch.** Add files or whole folders. Folder inputs keep their subfolder layout in the output.

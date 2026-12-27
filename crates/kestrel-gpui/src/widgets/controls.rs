@@ -148,6 +148,7 @@ pub fn tab_bar<V: 'static>(
     labels: &[&'static str],
     selected: usize,
     t: &Theme,
+    gap: f32,
     on_pick: impl Fn(&mut V, usize, &mut Context<V>) + 'static,
 ) -> Div {
     let t = *t;
@@ -165,7 +166,7 @@ pub fn tab_bar<V: 'static>(
                 .flex()
                 .items_center()
                 .h(px(36.0))
-                .mr(px(18.0))
+                .when(index + 1 < labels.len(), |this| this.mr(px(gap)))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .border_b_2()
