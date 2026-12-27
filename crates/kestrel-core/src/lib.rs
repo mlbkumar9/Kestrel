@@ -38,6 +38,8 @@ pub mod remux_edit;
 pub mod settings;
 /// Subtitle paths, conversion and burn-in preparation.
 pub mod subtitles;
+/// Finds the constant-quality value that reaches a VMAF target.
+pub mod target_quality;
 /// External tool discovery and platform process creation.
 pub mod tools;
 /// Job settings and FFmpeg command construction.

@@ -56,7 +56,7 @@ fn create_preview_directory() -> Result<PathBuf, String> {
 }
 
 #[cfg(unix)]
-fn create_private_directory(path: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_directory(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     match std::fs::DirBuilder::new().mode(0o700).create(path) {
@@ -74,7 +74,7 @@ fn create_private_directory(path: &Path) -> std::io::Result<()> {
 
 /// The Windows temp folder is already private to the user.
 #[cfg(not(unix))]
-fn create_private_directory(path: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_directory(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
@@ -268,7 +268,8 @@ pub fn run_preview(
     })
 }
 
-fn encode(
+/// Runs one FFmpeg encode, reporting 0..=100 against `length_seconds`.
+pub(crate) fn encode(
     ffmpeg: &Path,
     arguments: &[OsString],
     length_seconds: f64,
