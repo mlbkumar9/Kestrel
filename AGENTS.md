@@ -5,6 +5,7 @@
 - `crates/kestrel-app/` is the Kestrel desktop application: the eframe/egui UI and eframe storage adapter.
 - `crates/kestrel-core/` is the UI-independent engine, persisted settings, workers, unit tests and integration fixtures.
 - `crates/kestrel-gpui/` is the GPUI desktop shell with local widgets and themes.
+- `crates/kestrel-setup/` is Kestrel Setup, the GPUI window of the Windows installer. It shares the theme, widgets and assets of `kestrel-gpui` through `#[path]` and runs the MSI that is appended to its exe (`src/package.rs`).
 - `REMUX Python Scripts/` contains the Tkinter, CustomTkinter, CLI, and Flask entrypoints.
 - Keep changes to the native app isolated from the existing Python applications unless a task explicitly asks otherwise.
 
@@ -53,6 +54,6 @@ platform; the egui exe is published only as the secondary
 - Windows child processes must use `CREATE_NO_WINDOW` (`0x08000000`) through `std::os::windows::process::CommandExt`.
 - Persist preferences through the core storage trait; the egui app adapts eframe storage. Keep core free of UI dependencies. Keep scans/remux work on `std::thread` workers and report progress over the event channel.
 - Release packaging is defined by `.github/workflows/release.yml` and `scripts/package-windows.ps1` / `scripts/package-unix.sh`; Windows packages bundle licensed FFmpeg and MKVToolNix tools, while macOS/Linux use system tools. The GPUI binary is `kestrel-gpui`; packaging renames it to `Kestrel.exe` (Windows zip and MSI), `Kestrel.app/Contents/MacOS/Kestrel` (macOS zip) and `kestrel` (Linux tar.gz). A release tag `vX.Y.Z` needs a `## [X.Y.Z]` heading in `CHANGELOG.md` and a matching `kestrel-gpui` crate version (`scripts/release-notes.sh` enforces both before any build starts).
-- The Windows installer is `packaging/windows/`: `kestrel.wxs` (files, upgrade rules), `ui.wxs` (wizard pages), `kestrel.wxl` (texts). Keep the UpgradeCode and the component GUIDs. A new bundled file needs an entry in `kestrel.wxs` and in the list in `build-msi.ps1`. Silent installs (`/qn`) must keep working. `scripts/test-msi-*.ps1` install for real, so run them in CI only.
+- The Windows installer is `packaging/windows/`: `kestrel.wxs` (files, shortcuts, upgrade rules) builds an MSI without pages of its own. `scripts/build-setup.ps1` appends it to `kestrel-setup.exe`. Keep the UpgradeCode and the component GUIDs. A new bundled file needs an entry in `kestrel.wxs` and in the list in `build-msi.ps1`. Silent installs (`/qn` for the MSI, `/quiet` for the setup) must keep working. `scripts/test-setup.ps1` clicks at fixed places in the setup window, so change it with the pages. It and `scripts/test-msi-*.ps1` install for real, so run them in CI only.
 - `.cargo/config.toml` links the C runtime statically on Windows, so Kestrel starts without the Visual C++ Redistributable.
 - Keep track selection and path/argument rules covered by unit tests and JSON fixtures. Keep build output under ignored `target/` directories and screenshots outside the repository.

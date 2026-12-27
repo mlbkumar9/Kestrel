@@ -26,8 +26,9 @@ Get the files from the [v4.3.0 release](https://github.com/mlbkumar9/Kestrel/rel
 
 | System | File | Notes |
 |---|---|---|
+| Windows 11, recommended | `Kestrel-v4.3.0-windows-x64-setup.exe` | Installer with FFmpeg and MKVToolNix included. Updates an older Kestrel and keeps your settings and presets. See [Installing on Windows](docs/guides/installing-on-windows.md). |
 | Windows 11 | `Kestrel-v4.3.0-windows-x64.zip` | Unzip and run `Kestrel.exe`. FFmpeg and mkvmerge are bundled in the `tools` folder. |
-| Windows 11 | `Kestrel-v4.3.0-windows-x64.msi` | Setup wizard with the same bundled tools. Replaces an older Kestrel and keeps your settings and presets. |
+| Windows 11 | `Kestrel-v4.3.0-windows-x64.msi` | The same installation without setup pages, for [silent installs](docs/INSTALLATION.md#silent-install). |
 | Windows 11 | `Kestrel-v4.3.0-windows-x64.exe` | The program alone. Install FFmpeg and MKVToolNix yourself. |
 | macOS, Apple silicon | `Kestrel-v4.3.0-macos-aarch64.zip` | Ad-hoc signed, so Gatekeeper asks before the first launch. Uses FFmpeg and MKVToolNix from the system. |
 | macOS, Intel | `Kestrel-v4.3.0-macos-x86_64.zip` | Same as above. |
@@ -129,7 +130,7 @@ Settings shows what was found. The tool paths are read-only in 4.0, so fix a mis
 
 | Platform | Steps |
 |---|---|
-| Windows 11 | The zip and the MSI bundle both tools. With the standalone exe, install FFmpeg (for example a build from gyan.dev) and MKVToolNix and put them on `PATH`. |
+| Windows 11 | The setup, the zip and the MSI bundle both tools. With the standalone exe, install FFmpeg (for example a build from gyan.dev) and MKVToolNix and put them on `PATH`. |
 | macOS | `brew install ffmpeg mkvtoolnix`, then run the app from the zip. |
 | Linux | `sudo apt install ffmpeg mkvtoolnix`, then run the binary from the tar.gz. |
 
@@ -147,6 +148,7 @@ The [Getting started guide](docs/guides/getting-started.md) walks through this w
 
 ## Guides
 
+- [Installing on Windows](docs/guides/installing-on-windows.md)
 - [Getting started](docs/guides/getting-started.md)
 - [Remux and the track editor](docs/guides/remux.md)
 - [Adding subtitles and audio](docs/guides/adding-subtitles.md)

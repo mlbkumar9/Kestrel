@@ -25,11 +25,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
-      # Tags up to v4.2.0 build their MSI on Linux, with the workflow stored in the tag.
+      # Tags up to v4.2.0 have no setup program and build their MSI with the workflow stored in the tag.
       - name: Check that this workflow can build the tag
         run: |
-          if [[ ! -f scripts/build-msi.ps1 ]]; then
-            echo "::error::This tag has no scripts/build-msi.ps1. Run the workflow again and choose the tag under \"Use workflow from\"." >&2
+          if [[ ! -f scripts/build-setup.ps1 ]]; then
+            echo "::error::This tag has no scripts/build-setup.ps1. Run the workflow again and choose the tag under \"Use workflow from\"." >&2
             exit 1
           fi
       - name: Extract release notes for tag
@@ -53,7 +53,7 @@ jobs:
         with:
           workspaces: . -> target
       - name: Build
-        run: cargo build --release -p kestrel-gpui
+        run: cargo build --release -p kestrel-gpui -p kestrel-setup
       - name: Package bundled tools
         shell: pwsh
         env:
@@ -67,6 +67,12 @@ jobs:
         with:
           name: windows-release
           path: dist/*
+          if-no-files-found: error
+      # The setup window without a package. The windows-msi job adds the MSI to it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-program
+          path: target/release/kestrel-setup.exe
           if-no-files-found: error
 
   # Secondary asset: the egui app, kept until it is removed.
@@ -104,7 +110,7 @@ jobs:
           if-no-files-found: error
 
   windows-msi:
-    name: Windows MSI installer
+    name: Windows installer
     runs-on: windows-latest
     needs:
       - windows
@@ -116,7 +122,11 @@ jobs:
         with:
           name: windows-release
           path: dist
-      - name: Build MSI and standalone executable
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-program
+          path: setup-program
+      - name: Build MSI, setup and standalone executable
         shell: pwsh
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -125,6 +135,8 @@ jobs:
           $name = "dist/Kestrel-$env:RELEASE_TAG-windows-x64"
           Expand-Archive -LiteralPath "$name.zip" -DestinationPath windows-stage
           ./scripts/build-msi.ps1 -StageDirectory windows-stage -Version $version -OutputMsi "$name.msi"
+          ./scripts/build-setup.ps1 -SetupBinary setup-program/kestrel-setup.exe -Msi "$name.msi" `
+            -StageDirectory windows-stage -Output "$name-setup.exe"
           Copy-Item -LiteralPath windows-stage/Kestrel.exe -Destination "$name.exe"
       - uses: actions/upload-artifact@v4
         with:
@@ -132,6 +144,7 @@ jobs:
           path: |
             dist/Kestrel-*-windows-x64.msi
             dist/Kestrel-*-windows-x64.exe
+            dist/Kestrel-*-windows-x64-setup.exe
           if-no-files-found: error
 
   macos-arm64:
@@ -262,8 +275,11 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
+          # Only the setup with the MSI inside is published.
+          rm dist/kestrel-setup.exe
           expected=(
             "Kestrel-${RELEASE_TAG}-windows-x64.zip"
+            "Kestrel-${RELEASE_TAG}-windows-x64-setup.exe"
             "Kestrel-${RELEASE_TAG}-windows-x64.msi"
             "Kestrel-${RELEASE_TAG}-windows-x64.exe"
             "Kestrel-${RELEASE_TAG}-legacy-egui-windows-x64.zip"

@@ -4,7 +4,7 @@ This guide takes you from a fresh build to your first remux and your first trans
 
 ## Before you start
 
-Download Kestrel from the [v4.0.0 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.0.0) (the README says [which file to pick](../../README.md#download)), or [build it from source](../../README.md#build-from-source). The Windows zip and MSI bundle FFmpeg and MKVToolNix. For the other downloads, install them first. Open **Settings** after the first launch. Each tool should show a version badge. If one shows `missing`, see [Troubleshooting](troubleshooting.md).
+Download Kestrel from the [v4.3.0 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.3.0) (the README says [which file to pick](../../README.md#download)), or [build it from source](../../README.md#build-from-source). The Windows setup ([Installing on Windows](installing-on-windows.md)), zip and MSI bundle FFmpeg and MKVToolNix. For the other downloads, install them first. Open **Settings** after the first launch. Each tool should show a version badge. If one shows `missing`, see [Troubleshooting](troubleshooting.md).
 
 ## The window
 

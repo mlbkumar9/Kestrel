@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Windows installer. Built on Windows with WiX Toolset 3.14 by scripts/build-msi.ps1; the wizard pages are in ui.wxs. -->
+<!-- Windows installer. Built on Windows with WiX Toolset 3.14 by scripts/build-msi.ps1.
+     It has no pages of its own: the setup window is crates/kestrel-setup, which carries this MSI inside. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="Kestrel" Language="1033" Version="$(var.Version)"
            Manufacturer="Kestrel" UpgradeCode="{E110F64D-5C3D-5E2D-9B02-53217F2CAEA5}">
@@ -16,6 +17,7 @@
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="KestrelIcon" SourceFile="$(var.StageDir)\kestrel.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPPRODUCTICON" Value="KestrelIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/mlbkumar9/Kestrel" />
     <Property Id="ARPHELPLINK" Value="https://github.com/mlbkumar9/Kestrel/issues" />
@@ -51,15 +53,13 @@
       <ComponentRef Id="MkvToolnixFiles" />
       <ComponentRef Id="LegacyLangMuxCleanup" />
     </Feature>
-    <!-- The wizard's two check boxes switch these. A silent install adds the Start menu entry only. -->
+    <!-- The setup window switches these. A plain install of the MSI adds the Start menu entry only. -->
     <Feature Id="StartMenuFeature" Title="Start menu shortcut" Level="1" AllowAdvertise="no">
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
     <Feature Id="DesktopFeature" Title="Desktop shortcut" Level="2" AllowAdvertise="no">
       <ComponentRef Id="DesktopShortcut" />
     </Feature>
-
-    <UIRef Id="KestrelUI" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">

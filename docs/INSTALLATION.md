@@ -8,31 +8,45 @@ Download Kestrel 4.3 from the [v4.3.0 release](https://github.com/mlbkumar9/Kest
 
 | File | What it is |
 |---|---|
+| `Kestrel-v4.3.0-windows-x64-setup.exe` | [Installer](#windows-setup) with FFmpeg and MKVToolNix included. |
 | `Kestrel-v4.3.0-windows-x64.zip` | Unzip and run `Kestrel.exe`. Bundles FFmpeg and mkvmerge in `tools`. |
-| `Kestrel-v4.3.0-windows-x64.msi` | [Setup wizard](#windows-setup) with the same bundled tools. |
+| `Kestrel-v4.3.0-windows-x64.msi` | The same installation without setup pages, for [silent installs](#silent-install). |
 | `Kestrel-v4.3.0-windows-x64.exe` | The program alone, without tools. |
 | `Kestrel-v4.3.0-macos-aarch64.zip`, `-macos-x86_64.zip` | Ad-hoc signed, so Gatekeeper prompts on first launch. FFmpeg and MKVToolNix come from the system. |
 | `Kestrel-v4.3.0-linux-x64.tar.gz` | FFmpeg and MKVToolNix come from the system. |
 | `Kestrel-v4.3.0-legacy-egui-windows-x64.zip` | The earlier egui app. |
 | `SHA256SUMS.txt` | Checksums for every file above. |
 
-The Windows zip and MSI need no separate FFmpeg or MKVToolNix install. The other downloads need them on `PATH`.
+The Windows setup, zip and MSI need no separate FFmpeg or MKVToolNix install. The other downloads need them on `PATH`.
 
 ## Windows setup
 
-Open `Kestrel-v4.3.0-windows-x64.msi`. The wizard shows what Kestrel does and needs, the licence, the install folder and the shortcuts, then installs Kestrel for all users of the computer. Windows asks for administrator approval. The file is not signed, so Windows may also say that the publisher is unknown.
+Open `Kestrel-v4.3.0-windows-x64-setup.exe`. Setup shows what Kestrel does, the licences, the install folder and the shortcuts, then installs Kestrel for all users of the computer. [Installing on Windows](guides/installing-on-windows.md) has a picture of every page.
 
-- **Requirements:** 64-bit Windows 11. Setup also accepts Windows 10 version 1903 or later, where Kestrel is untested. FFmpeg and mkvmerge are part of the installer and go into Kestrel's own `tools` folder. Nothing is downloaded, and other copies of these tools are left alone.
-- **Upgrade:** run the new installer over the old version. It finds the installed Kestrel, suggests the same folder and replaces it. If you cancel, the old version is put back. Settings and presets are in `%APPDATA%\kestrel` and are kept.
-- **Repair or remove:** run the same installer again, or remove Kestrel in Windows Settings, Apps, Installed apps.
+- **Requirements:** 64-bit Windows 11. Setup also accepts Windows 10 version 1903 or later, where Kestrel is untested. FFmpeg and MKVToolNix are part of the file and go into Kestrel's own `tools` folder. Nothing is downloaded, and other copies of these tools are left alone.
+- **Update:** open the new setup file. It finds the installed Kestrel, suggests the same folder and replaces it. If you stop it, the old version is put back. Settings and presets are in `%APPDATA%\kestrel` and are kept.
+- **Repair or remove:** open the same setup file again, or remove Kestrel in Windows Settings, Apps, Installed apps.
 
-To install without the wizard, for example on several computers, run this from an administrator terminal:
+The file is not signed, so Windows may warn about an unknown publisher.
+
+### Silent install
+
+To install without a window, for example on several computers, run one of these from an administrator terminal:
 
 ```bat
+Kestrel-v4.3.0-windows-x64-setup.exe /quiet
 msiexec /i Kestrel-v4.3.0-windows-x64.msi /qn
 ```
 
-It adds the Start menu shortcut only. Options: `INSTALLFOLDER="D:\Apps\Kestrel"` for another folder, `ADDLOCAL=ALL` for a desktop shortcut too.
+Both add the Start menu shortcut only.
+
+| | Setup | MSI |
+|---|---|---|
+| Another folder | `/folder "D:\Apps\Kestrel"` | `INSTALLFOLDER="D:\Apps\Kestrel"` |
+| Desktop shortcut too | `/desktop` | `ADDLOCAL=ALL` |
+| Remove Kestrel | `/uninstall` instead of `/quiet` | `/x` instead of `/i` |
+
+Both return the exit codes of Windows Installer: 0 for success, 3010 when Windows must restart, and another number after a failure.
 
 ## Tools
 
@@ -114,11 +128,11 @@ cargo test --workspace
 
 ## Installer tests
 
-`scripts/build-msi.ps1` builds the MSI with WiX Toolset 3.14 from `packaging/windows/`. Three scripts check it in `.github/workflows/ci.yml`, each on a `windows-latest` runner:
+`scripts/build-msi.ps1` builds the MSI with WiX Toolset 3.14 from `packaging/windows/`. `scripts/build-setup.ps1` puts that MSI into the setup window (`crates/kestrel-setup`), which gives the single setup.exe. Three scripts check it in `.github/workflows/ci.yml`, each on a `windows-latest` runner:
 
 - `scripts/test-msi-features.ps1`: silent install, upgrade and removal with placeholder files. An upgrade keeps the folder and the chosen shortcuts, a failed upgrade puts the old version back, and an older installer is refused.
 - `scripts/test-msi-upgrade.ps1`: silent upgrade from the published v4.0.0 MSI. One Kestrel remains, at the new version, and the settings file and a user preset are unchanged.
-- `scripts/test-msi-wizard.ps1`: clicks through the wizard for a new install, a removal and an upgrade from the published v4.2.0 MSI. The pictures of the pages are in the `msi-wizard` artifact.
+- `scripts/test-setup.ps1`: clicks through Kestrel Setup for a new install, a repair, a removal and an update of the published v4.2.0 MSI. It also cancels, stops an update half way, and runs the silent options. The pictures of the pages are in the `setup-test` artifact.
 
 The scripts install and remove Kestrel for real, so run them only on a throwaway machine. The MSI UpgradeCode stays `{E110F64D-5C3D-5E2D-9B02-53217F2CAEA5}`.
 
