@@ -231,7 +231,7 @@ The egui app (`cargo run -p kestrel-media --release`) and the Python scripts sti
 
 ## Roadmap
 
-Kestrel 4.3 adds encoding to a target VMAF, a quality table for finished files, and size and time details for every job. See the [Transcode guide](docs/guides/transcode.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+Kestrel 4.3 adds encoding to a target VMAF, a quality table for finished files, and size and time details for every job. Dolby Vision, H.266 and better Dolby and DTS audio handling are planned for 5.0. See the [Transcode guide](docs/guides/transcode.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Credits
 

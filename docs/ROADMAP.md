@@ -57,6 +57,45 @@ Also in 4.1:
 - Queue fixes: stopping one job, adding jobs during a run, closing during a run.
 - Frame-accurate metrics between MP4 and MKV files.
 - The search box stays in one place, and small windows show every control.
+- A setup program for Windows that updates an older Kestrel in place.
+
+Candidate for a 4.3 update:
+
+- Keep the Dolby Vision label when FFmpeg remuxes to MP4. FFmpeg writes it only with `-strict unofficial`, which Kestrel does not pass yet, so a player would show the file as HDR10.
+
+## 5.0 (planned)
+
+No date is set. 5.0 takes in every format below that is usable when it is built.
+
+**Dolby Vision, kept from the source**
+
+- Show Dolby Vision and its profile in Library.
+- Keep it through x265 and SVT-AV1 encodes, in MKV and MP4. Today an encode keeps HDR10 and drops Dolby Vision without saying so.
+- Profiles 8.1 and 8.4 with both encoders, and profile 5 with x265 only.
+- Profile 7 (UHD Blu-ray) converted to 8.1, with a notice that the second video layer is dropped.
+- Black-bar metadata corrected after a crop or resize.
+
+**Dolby and DTS audio**
+
+- Exact names on each track, such as TrueHD Atmos, DTS-HD MA or DTS:X.
+- DTS-HD and DTS as separate choices.
+- A warning before a conversion loses Atmos, DTS:X or lossless quality. Copying these formats to MKV already works.
+- TrueHD as an experimental output, up to 5.1 channels. Kestrel will not create Atmos or DTS-HD MA, because there is no usable open encoder for them.
+
+**New video formats**
+
+- H.266 with VVenC, marked experimental. It will not carry Dolby Vision, because FFmpeg's VVenC encoder has no option for it.
+- AV2 and x266, if they are ready by then. Otherwise they join a later release.
+
+| Format | What has to happen first |
+|---|---|
+| AV2 (SVT-AV2) | A released FFmpeg encodes and decodes it, MP4 or MKV can carry it, and the encoder supports HDR metadata. Without the last one, AV2 could start with SDR only. |
+| x266 | MulticoreWare publishes it under a licence that lets Kestrel include it, and FFmpeg supports it. |
+
+## 5.1 (planned)
+
+- Create Dolby Vision from HDR10+ and HDR10 sources. HDR10+ already has brightness data for each scene. HDR10 needs an extra pass over the film to measure it. The result is not the studio's grade.
+- Testing on a Dolby Vision TV comes first.
 
 ## Later
 
