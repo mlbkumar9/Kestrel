@@ -3,11 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
+use crate::metrics::{self, EncodeScore, MetricsError};
 use crate::mkv;
 use crate::subtitles::prepare_text_subtitle;
+use crate::target_quality::{self, TargetRequest, TargetStage};
 use crate::tools;
 use crate::transcode::{
-    Crop, Deinterlace, JobResources, VideoSettings, is_text_subtitle, selected_burn_in_subtitle,
+    Crop, Deinterlace, JobResources, RateControl, VideoSettings, burns_image_subtitle,
+    is_text_subtitle, selected_burn_in_subtitle, video_filter_chain_at,
 };
 
 use super::command::{PassLogs, mkvmerge_engine_eligible, prepare_chapter_names};
@@ -21,7 +24,7 @@ use super::{
 
 const STOPPED: &str = "Stopped by user";
 
-/// Runs one queue job and reports its events. Returns true when the whole queue was stopped.
+/// Runs one queue job and reports its events.
 ///
 /// A job that cannot start (unavailable encoder, output taken) only gets its final status. A
 /// job that started also gets a [`JobReport`], just before its final status.
@@ -31,10 +34,10 @@ pub(super) fn run_job(
     control: &WorkerControl,
     events: &Events,
     claims: &OutputClaims,
-) -> bool {
+) {
     if control.job_stopped(job.id) {
         events.update(job.id, FileStatus::Cancelled, 0, Some(STOPPED.to_owned()));
-        return false;
+        return;
     }
     let policy = execution_spec(spec, job);
     let mut job = job.clone();
@@ -46,11 +49,11 @@ pub(super) fn run_job(
         Ok(None) => {
             let detail = "Output already exists".to_owned();
             events.update(job.id, FileStatus::Skipped, 0, Some(detail));
-            return false;
+            return;
         }
         Err(error) => {
             events.update(job.id, FileStatus::Error, 0, Some(error));
-            return false;
+            return;
         }
     };
 
@@ -79,7 +82,6 @@ pub(super) fn run_job(
         report: Box::new(report),
     });
     events.update(job.id, status, percent, detail);
-    status == FileStatus::Cancelled && control.is_cancelled()
 }
 
 type ClaimedOutput<'a> = (PathBuf, Option<super::schedule::OutputClaim<'a>>);
@@ -152,11 +154,14 @@ fn process_job(
         )?;
     }
     probe_added_files(job, spec, events);
-    let job = &*job;
     let compat_warnings = crate::compat::job_warnings(&job.metadata, &job.settings);
     for warning in &compat_warnings {
         events.job_log(job.id, LogLevel::Warning, warning.clone());
     }
+    if !spec.dry_run {
+        find_target_crf(job, spec, control, events, report)?;
+    }
+    let job = &*job;
 
     let burn_in = selected_burn_in_subtitle(&job.metadata, &job.settings)
         .filter(|(_, track)| is_text_subtitle(&track.codec_id))
@@ -265,7 +270,161 @@ fn process_job(
         output,
     )
     .ok();
+    if job.settings.score_output {
+        let subtitle = burn_in.as_ref().map(|subtitle| subtitle.filename());
+        score_output(job, output, subtitle, spec, control, events, report);
+    }
     Ok(())
+}
+
+/// Measures the VMAF of the finished file. The file is good either way, so a score that cannot
+/// be had is a warning, and a stop only ends the measuring.
+fn score_output(
+    job: &JobSpec,
+    output: &Path,
+    subtitle: Option<&str>,
+    spec: &QueueSpec,
+    control: &WorkerControl,
+    events: &Events,
+    report: &mut JobReport,
+) {
+    let VideoSettings::Encode(encode) = &job.settings.video else {
+        return;
+    };
+    let hdr = job.metadata.video.as_ref().is_some_and(|video| video.hdr);
+    let guard = control.begin_search(job.id);
+    let note = |percent| {
+        events.send(WorkerEvent::JobNote {
+            job_id: job.id,
+            text: "Scoring the finished file".to_owned(),
+            percent,
+        });
+    };
+    note(0);
+    let mut shown = 0;
+    let scored = if hdr && !encode.tone_map_to_sdr {
+        Err("VMAF rates SDR video only".to_owned().into())
+    } else if burns_image_subtitle(&job.metadata, &job.settings) {
+        Err("image subtitles were burned into the picture"
+            .to_owned()
+            .into())
+    } else if let Some(result) = &report.result {
+        video_filter_chain_at(&job.input, &job.metadata, &job.settings, subtitle, 0.0)
+            .map_err(MetricsError::Failed)
+            .and_then(|mut filters| {
+                // The upload to a VAAPI device is for the encoder, not part of the picture.
+                filters.retain(|filter| !filter.ends_with(",hwupload"));
+                let subtitle = subtitle.map(|name| std::env::temp_dir().join(name));
+                let encode = EncodeScore {
+                    source: &job.input,
+                    filters: &filters,
+                    subtitle: subtitle.as_deref(),
+                    output,
+                    result,
+                };
+                metrics::score_encode(
+                    &spec.tools,
+                    &encode,
+                    &guard.search.score,
+                    &mut |command| events.job_log(job.id, LogLevel::Info, command),
+                    &mut |fraction| {
+                        let percent = (fraction * 100.0) as u32;
+                        if shown != percent {
+                            shown = percent;
+                            note(percent);
+                        }
+                    },
+                )
+            })
+    } else {
+        Err("the finished file could not be read".to_owned().into())
+    };
+    match scored {
+        Ok(summary) => report.quality = Some(summary),
+        Err(MetricsError::Cancelled) => {
+            let text = "Scoring stopped. The encoded file is complete.".to_owned();
+            events.job_log(job.id, LogLevel::Info, text);
+        }
+        Err(MetricsError::Failed(error)) => {
+            let text = format!("The finished file was not scored: {error}");
+            events.job_log(job.id, LogLevel::Warning, text);
+        }
+    }
+}
+
+/// For a job with a VMAF target: finds the CRF and sets it as the job's rate control.
+fn find_target_crf(
+    job: &mut JobSpec,
+    spec: &QueueSpec,
+    control: &WorkerControl,
+    events: &Events,
+    report: &mut JobReport,
+) -> Result<(), String> {
+    let VideoSettings::Encode(encode) = &job.settings.video else {
+        return Ok(());
+    };
+    let RateControl::TargetVmaf {
+        vmaf,
+        max_size_percent,
+    } = encode.rate
+    else {
+        return Ok(());
+    };
+    let request = TargetRequest {
+        tools: spec.tools.clone(),
+        encoders: spec.encoders.clone(),
+        input: job.input.clone(),
+        metadata: job.metadata.clone(),
+        settings: job.settings.clone(),
+        target: f64::from(vmaf),
+        max_size_percent: max_size_percent.map(f64::from),
+    };
+    let guard = control.begin_search(job.id);
+    let mut shown = None;
+    let outcome = target_quality::find_crf(&request, &guard.search, &mut |progress| {
+        if let TargetStage::Tested(probe) = progress.stage {
+            let text = format!("CRF {} scores VMAF {:.2}", probe.crf, probe.vmaf);
+            events.job_log(job.id, LogLevel::Info, text);
+            return;
+        }
+        let percent = (progress.fraction * 100.0) as u32;
+        if shown != Some((progress.stage, percent)) {
+            shown = Some((progress.stage, percent));
+            events.send(WorkerEvent::JobNote {
+                job_id: job.id,
+                text: search_note(vmaf, progress.stage),
+                percent,
+            });
+        }
+    })
+    .map_err(|error| error.to_string())?;
+    let best = outcome.best;
+    let text = format!(
+        "Encoding at CRF {} for VMAF {vmaf} ({} test encodes)",
+        best.crf,
+        outcome.probes.len()
+    );
+    events.job_log(job.id, LogLevel::Info, text.clone());
+    events.send(WorkerEvent::JobNote {
+        job_id: job.id,
+        text,
+        percent: 0,
+    });
+    if let VideoSettings::Encode(encode) = &mut job.settings.video {
+        encode.rate = RateControl::Native(best.crf as f32);
+    }
+    report.target = Some(outcome);
+    Ok(())
+}
+
+fn search_note(target: f32, stage: TargetStage) -> String {
+    match stage {
+        TargetStage::Sampling => format!("VMAF {target}: preparing samples"),
+        TargetStage::Testing { round, crf } => {
+            format!("VMAF {target}: test {round} at CRF {crf}")
+        }
+        TargetStage::Tested(probe) => format!("VMAF {target}: CRF {} tested", probe.crf),
+    }
 }
 
 fn plan_command(

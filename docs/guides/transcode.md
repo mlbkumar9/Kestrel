@@ -135,10 +135,11 @@ A 10-bit entry encodes in 10-bit even from an 8-bit source. That avoids banding 
 
 ### Quality
 
-Pick **Constant quality** or **Average bitrate**.
+Pick **Constant quality**, **Average bitrate** or **Target VMAF**.
 
 - **Constant quality** sets a slider between *Higher quality* and *Smaller file*. The number is the encoder's own constant-quality value: CRF for software encoders, CQ for hardware encoders. A lower number means higher quality and a larger file. A hint under the slider describes the range.
 - **Average bitrate** sets a target in kbit/s. The size is predictable, and quality varies with the scene. **Multi-pass encoding** runs two passes: a first pass to analyse the video, and a second to spend the bits well. It is for software encoders only. **Turbo analysis pass** speeds up the first pass; turn it off to analyse more slowly (`slow-firstpass=1` for x264 and x265).
+- **Target VMAF** finds the CRF for you. See [Encoding to a VMAF score](#encoding-to-a-vmaf-score).
 
 ### Encoder options
 
@@ -167,6 +168,43 @@ Notes:
 - A hardware encoder needs a lower number than x264 or x265 for the same look.
 - To get a smaller file, raise the number by 2 or 3 first, or move the speed slider toward Smaller.
 - How Kestrel passes the value: `-crf` for x264, x265 and SVT-AV1; `-crf` with `-b:v 0` for libaom and VP9; `-cq` with `-rc vbr` for NVENC; `-global_quality` for QSV; `-qp_i`, `-qp_p`, `-qp_b` with `-rc cqp` for AMF; `-q:v` for VideoToolbox; `-qp` with `-rc_mode CQP` for VAAPI.
+
+### Encoding to a VMAF score
+
+VMAF rates how close an encode looks to its source, from 0 to 100. With **Target VMAF** you choose the score and Kestrel finds the CRF that reaches it, for each file. It works with x265 (8, 10 and 12-bit) and SVT-AV1.
+
+| Field | What it does |
+|---|---|
+| Target VMAF | The score to reach, 50 to 99. The default is 95. A higher score gives a larger file. |
+| Largest size | The job fails, and writes no file, if reaching the score would take more than this share of the source size, audio included. The default is 80%. 0 means no limit. |
+
+When the job runs, Kestrel cuts up to five 10-second samples from the source, or uses the whole of a short video. It encodes them with your settings at one CRF after another, and scores each result, until it has a CRF that reaches the target and stays close to it. Then it encodes the whole file at that CRF. The Queue names the test it is on, with a bar that fills once for each test, and **Stop** ends the search. Activity lists each CRF with its score as soon as it is tested.
+
+- The search adds the time of several short encodes to each job. It pays off on long videos.
+- The score comes from the samples, so the whole file can differ a little. To check it, [score the finished file](#scoring-finished-files).
+- VMAF compares standard dynamic range video. For an HDR source, tone map to SDR or use constant quality.
+- The advanced options must not set a rate, such as `crf=18`, because that would replace the CRF Kestrel looks for.
+- The preview, **Measure on a sample** and the size estimate use a typical CRF, because the real one is not known until the job runs.
+- The job needs an FFmpeg build with the `libvmaf` filter. The Windows build that Kestrel bundles has it.
+
+### Scoring finished files
+
+Tick **Score the finished file with VMAF** to measure each whole file after its encode. It works with every encoder and quality mode, and is off by default because it takes extra time: FFmpeg has to decode and compare every frame.
+
+To compare a season or any other batch, tick **Apply to all selected sources** as well and start the encode. When files are done, Activity has a **Quality** view with one row per file:
+
+| Column | Meaning |
+|---|---|
+| Average | The mean score of all frames. |
+| 75% | Three quarters of the frames score this or lower. |
+| 25% | A quarter of the frames score this or lower. |
+| 1% | The hardest 1% of the frames score this or lower. A low value points to short scenes that look worse than the rest. |
+
+**Copy** and **Export** put the table at the top of the text.
+
+- The encode is compared with the source after your filters, so cropping, scaling or denoising does not lower the score.
+- **Stop** during scoring keeps the finished file and only drops its score.
+- HDR output and files with burned-in image subtitles are not scored. Activity says so.
 
 ### Two-pass and bitrate
 

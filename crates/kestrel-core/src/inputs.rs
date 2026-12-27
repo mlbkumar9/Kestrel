@@ -294,7 +294,8 @@ fn common_parent(items: &[InputItem]) -> Option<PathBuf> {
     })
 }
 
-/// Plans collision-free output paths, rejecting a file target for multiple sources.
+/// Plans collision-free output paths, rejecting a file target for multiple sources. A file never
+/// takes the name of a subfolder that other outputs go to (`film.mkv/extra.mp4`).
 pub fn plan_outputs(
     sources: &[SourceFile],
     target: &OutputTarget,
@@ -308,6 +309,12 @@ pub fn plan_outputs(
 
     let mut planned = Vec::with_capacity(sources.len());
     let mut used = HashSet::new();
+    if let OutputTarget::Folder(folder) = target {
+        for source in sources {
+            let subfolders = source.relative.ancestors().skip(1);
+            used.extend(subfolders.map(|subfolder| collision_key(&folder.join(subfolder))));
+        }
+    }
     for source in sources {
         let candidate = match target {
             OutputTarget::File(path) => path.with_extension(container.extension()),
@@ -500,6 +507,28 @@ mod tests {
         assert_eq!(outputs[0].output, PathBuf::from("out/a.mkv"));
         assert_eq!(outputs[1].output, PathBuf::from("out/a (2).mkv"));
         assert_eq!(outputs[2].output, PathBuf::from("out/sub/b.mkv"));
+    }
+
+    #[test]
+    fn a_file_does_not_take_the_name_of_a_mirrored_folder() {
+        let source = |relative: &str| SourceFile {
+            path: Path::new("in").join(relative),
+            relative: PathBuf::from(relative),
+        };
+        // The file may come before or after the folder.
+        for order in [[0, 1], [1, 0]] {
+            let sources = [source("film.mp4"), source("film.mkv/extra.mp4")];
+            let sources = order.map(|index| sources[index].clone());
+            let outputs = plan_outputs(
+                &sources,
+                &OutputTarget::Folder(PathBuf::from("out")),
+                Container::Mkv,
+            )
+            .unwrap();
+            let expected = ["out/film (2).mkv", "out/film.mkv/extra.mkv"].map(PathBuf::from);
+            assert_eq!(outputs[0].output, expected[order[0]]);
+            assert_eq!(outputs[1].output, expected[order[1]]);
+        }
     }
 
     #[test]

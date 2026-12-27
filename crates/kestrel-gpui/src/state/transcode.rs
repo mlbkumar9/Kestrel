@@ -11,6 +11,7 @@ use kestrel_core::encoders::EncoderSet;
 use kestrel_core::external::{ExternalKind, ExternalTrack};
 use kestrel_core::formats::Container;
 use kestrel_core::mkv::MediaMetadata;
+use kestrel_core::target_quality;
 use kestrel_core::transcode::{
     Anamorphic, AudioChoice, AudioEncoder, AudioMixdown, AudioSettings, AudioTrackSetting,
     BorderFill, BurnBehavior, ColorSpaceTarget, Crop, Deinterlace, DeinterlaceFilter,
@@ -171,7 +172,8 @@ pub const FPS_MODE_VALUES: [FrameRateMode; 4] = [
     FrameRateMode::Pfr,
     FrameRateMode::Vfr,
 ];
-pub const RATE_MODES: [&str; 2] = ["Constant quality", "Average bitrate"];
+pub const RATE_MODES: [&str; 3] = ["Constant quality", "Average bitrate", "Target VMAF"];
+const RATE_TARGET_VMAF: usize = 2;
 
 /// Audio encoders in display order. HE-AAC needs `libfdk_aac` and is listed only when found.
 pub const AUDIO_ENCODERS: [(AudioEncoder, &str); 11] = [
@@ -622,7 +624,13 @@ pub struct TranscodeForm {
     /// The encoder's own constant-quality value (CRF, CQ, global quality, QP).
     pub rf: u8,
     pub bitrate_kbps: u32,
+    /// VMAF score to reach, as typed; see [`TranscodeForm::vmaf_target`].
+    pub target_vmaf: u32,
+    /// Largest video size in percent of the source; 0 sets no limit.
+    pub target_max_size: u32,
     pub multipass: bool,
+    /// Measure the VMAF of the whole file once it is encoded.
+    pub score_output: bool,
     pub turbo: bool,
     /// Encoder preset name; empty for encoders without presets.
     pub preset_name: String,
@@ -718,7 +726,10 @@ impl Default for TranscodeForm {
             fps_mode: 0,
             rate_mode: 0,
             bitrate_kbps: 6000,
+            target_vmaf: target_quality::DEFAULT_TARGET as u32,
+            target_max_size: target_quality::DEFAULT_MAX_SIZE_PERCENT as u32,
             multipass: true,
+            score_output: false,
             turbo: true,
             tune: String::new(),
             profile: String::new(),
@@ -763,6 +774,36 @@ impl TranscodeForm {
 
     pub fn is_constant_quality(&self) -> bool {
         self.rate_mode == 0
+    }
+
+    pub fn is_bitrate(&self) -> bool {
+        self.rate_mode == 1
+    }
+
+    pub fn is_target_vmaf(&self) -> bool {
+        self.rate_mode == RATE_TARGET_VMAF
+    }
+
+    /// The typed VMAF target, kept within what the search accepts.
+    pub fn vmaf_target(&self) -> u32 {
+        let range = target_quality::TARGET_RANGE;
+        self.target_vmaf
+            .clamp(*range.start() as u32, *range.end() as u32)
+    }
+
+    /// Why a VMAF target cannot run as it is set up, or is not used as typed.
+    pub fn vmaf_target_problem(&self, hdr: bool) -> Option<&'static str> {
+        if !target_quality::supports(&self.encoder) {
+            Some("Choose H.265 (x265) or AV1 (SVT) to encode to a VMAF target.")
+        } else if hdr && self.hdr != 1 {
+            Some("The source is HDR. Turn on tone mapping to use a VMAF target.")
+        } else if target_quality::rate_override(&self.advanced).is_some() {
+            Some("The advanced options set a rate or CRF. Remove it to use a VMAF target.")
+        } else if self.target_vmaf != self.vmaf_target() {
+            Some("The lowest target is 50, so the job will use 50.")
+        } else {
+            None
+        }
     }
 
     // ----- encoder picker -----
@@ -951,6 +992,8 @@ impl TranscodeForm {
         };
         if self.is_constant_quality() {
             format!("{name}{depth} \u{b7} {} {}", self.quality_label(), self.rf)
+        } else if self.is_target_vmaf() {
+            format!("{name}{depth} \u{b7} VMAF {}", self.vmaf_target())
         } else {
             format!("{name}{depth} \u{b7} {} kb/s", self.bitrate_kbps)
         }
@@ -1243,6 +1286,11 @@ impl TranscodeForm {
     fn video_encode(&self) -> VideoEncode {
         let rate = if self.is_constant_quality() {
             RateControl::Native(f32::from(self.rf))
+        } else if self.is_target_vmaf() {
+            RateControl::TargetVmaf {
+                vmaf: self.vmaf_target() as f32,
+                max_size_percent: (self.target_max_size > 0).then_some(self.target_max_size),
+            }
         } else {
             RateControl::Bitrate(self.bitrate_kbps)
         };
@@ -1352,10 +1400,7 @@ impl TranscodeForm {
             grayscale: self.grayscale,
             tone_map_operator: TONEMAP_VALUES[self.tonemap.min(TONEMAP_VALUES.len() - 1)],
             frame_rate_mode: FPS_MODE_VALUES[self.fps_mode.min(FPS_MODE_VALUES.len() - 1)],
-            passes: if self.multipass
-                && !self.is_constant_quality()
-                && self.encoder.supports_multi_pass()
-            {
+            passes: if self.multipass && self.is_bitrate() && self.encoder.supports_multi_pass() {
                 2
             } else {
                 1
@@ -1452,6 +1497,7 @@ impl TranscodeForm {
                 description: text(&self.tag_description),
                 comment: text(&self.tag_comment),
             },
+            score_output: self.score_output && !self.copy_video,
             track_edits: Default::default(),
         }
     }
@@ -1476,6 +1522,7 @@ impl TranscodeForm {
         self.web_optimized = settings.web_optimized;
         self.align_av = settings.align_av_start;
         self.keep_attachments = settings.keep_attachments;
+        self.score_output = settings.score_output;
         if !settings.chapter_names.is_empty() {
             for (row, name) in self.chapters.iter_mut().zip(&settings.chapter_names) {
                 row.name.clone_from(name);
@@ -1510,6 +1557,14 @@ impl TranscodeForm {
             RateControl::Bitrate(kbps) => {
                 self.rate_mode = 1;
                 self.bitrate_kbps = *kbps;
+            }
+            RateControl::TargetVmaf {
+                vmaf,
+                max_size_percent,
+            } => {
+                self.rate_mode = RATE_TARGET_VMAF;
+                self.target_vmaf = vmaf.round() as u32;
+                self.target_max_size = max_size_percent.unwrap_or(0);
             }
         }
         self.multipass = encode.passes >= 2;
@@ -1850,14 +1905,19 @@ pub fn heuristic_size(form: &TranscodeForm, source_bytes: u64, duration: Option<
     if form.copy_video {
         return source_bytes;
     }
-    if !form.is_constant_quality() {
+    if form.is_bitrate() {
         let seconds = duration.unwrap_or(0.0);
         return (f64::from(form.bitrate_kbps) * 1000.0 / 8.0 * seconds) as u64;
     }
+    let crf = if form.is_target_vmaf() {
+        target_quality::starting_crf(&form.encoder).map_or(form.rf, |crf| crf as u8)
+    } else {
+        form.rf
+    };
     // Calibrated against a 9.2 GB reference at CRF 18 for a 18.4 GB source (x265 scale).
     let rf = match form.encoder_family() {
-        Family::Av1 | Family::Vp9 => i32::from(form.rf) * 51 / 63,
-        _ => i32::from(form.rf),
+        Family::Av1 | Family::Vp9 => i32::from(crf) * 51 / 63,
+        _ => i32::from(crf),
     };
     let mut ratio = 0.5 * 0.89f64.powi(rf - 18);
     if form.encoder_family() == Family::Av1 {

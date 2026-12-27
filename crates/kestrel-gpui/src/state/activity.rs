@@ -43,6 +43,8 @@ pub struct ActivityLog {
     pub records: Vec<JobRecord>,
     /// Job the view is filtered to; `None` shows everything.
     pub filter: Option<u64>,
+    /// Shows the quality table in place of the job list.
+    pub show_quality: bool,
     /// Warnings and errors logged since Activity was last opened.
     pub unread: usize,
 }
@@ -106,7 +108,9 @@ impl ActivityLog {
                 detail,
                 ..
             } => self.record_status(*job_id, *status, detail.as_deref(), queue),
-            WorkerEvent::Progress { .. } | WorkerEvent::BatchFinished { .. } => {}
+            WorkerEvent::Progress { .. }
+            | WorkerEvent::JobNote { .. }
+            | WorkerEvent::BatchFinished { .. } => {}
         }
     }
 
@@ -186,6 +190,11 @@ impl ActivityLog {
             .filter(|record| self.filter.is_none_or(|id| id == record.id))
             .map(JobRecord::as_text)
             .collect();
+        if self.filter.is_none()
+            && let Some(table) = job_details::score_table(&self.records)
+        {
+            parts.insert(0, table);
+        }
         let lines: Vec<String> = self
             .visible()
             .iter()
@@ -203,6 +212,7 @@ impl ActivityLog {
         self.lines.clear();
         self.records.retain(|record| !record.ended());
         self.filter = None;
+        self.show_quality = false;
         self.unread = 0;
     }
 }

@@ -181,6 +181,7 @@ fn rich_settings() -> JobSettings {
             description: Some("A description".to_owned()),
             comment: Some("A comment".to_owned()),
         },
+        score_output: true,
         track_edits: Default::default(),
     }
 }
@@ -227,6 +228,51 @@ fn constant_quality_maps_to_the_native_encoder_value() {
     assert_eq!(encode.rate, RateControl::Native(19.0));
     let back = TranscodeForm::from_job_settings("x", &form.to_job_settings());
     assert_eq!(back.rf, 19);
+}
+
+#[test]
+fn a_vmaf_target_maps_to_the_job_and_back() {
+    let mut form = TranscodeForm {
+        encoder: VideoEncoder::X265,
+        rate_mode: 2,
+        target_vmaf: 93,
+        target_max_size: 0,
+        multipass: true,
+        score_output: true,
+        ..TranscodeForm::default()
+    };
+    let settings = form.to_job_settings();
+    let VideoSettings::Encode(encode) = &settings.video else {
+        panic!("expected an encode");
+    };
+    assert_eq!(
+        encode.rate,
+        RateControl::TargetVmaf {
+            vmaf: 93.0,
+            max_size_percent: None
+        }
+    );
+    assert_eq!(encode.passes, 1);
+    let back = TranscodeForm::from_job_settings("x", &settings);
+    assert!(back.is_target_vmaf());
+    assert!(back.score_output);
+    assert_eq!((back.target_vmaf, back.target_max_size), (93, 0));
+    assert!(back.video_summary().ends_with("VMAF 93"));
+    // A half-typed value stays within what the search accepts.
+    assert_eq!(form.vmaf_target_problem(false), None);
+    form.advanced = "aq-mode=3:crf=18".to_owned();
+    assert!(
+        form.vmaf_target_problem(false)
+            .unwrap()
+            .contains("advanced")
+    );
+    form.advanced.clear();
+    form.target_vmaf = 9;
+    assert_eq!(form.vmaf_target(), 50);
+    assert!(form.vmaf_target_problem(false).unwrap().contains("use 50"));
+    assert!(form.vmaf_target_problem(true).is_some());
+    form.encoder = VideoEncoder::X264;
+    assert!(form.vmaf_target_problem(false).is_some());
 }
 
 #[test]

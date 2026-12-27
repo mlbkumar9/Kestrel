@@ -101,6 +101,39 @@ impl Kestrel {
         field(label, &t, input)
     }
 
+    /// [`Self::fnum`] for a number from 0 to `max`. A larger number becomes `max` in the field at
+    /// once, so the field never shows a value the job does not use.
+    #[allow(clippy::too_many_arguments)]
+    fn fnum_max(
+        &mut self,
+        cx: &mut Context<Self>,
+        window: &mut Window,
+        id: &'static str,
+        label: &'static str,
+        value: u32,
+        max: u32,
+        on: impl Fn(&mut Kestrel, u32) + 'static,
+    ) -> Div {
+        let t = self.theme();
+        let input = self.field_number(
+            cx,
+            window,
+            id,
+            i64::from(value),
+            InputCfg::default(),
+            move |this, number, cx| {
+                let number = number.max(0);
+                if number > i64::from(max)
+                    && let Some(input) = this.inputs.get(id).cloned()
+                {
+                    input.update(cx, |input, cx| input.set_text(&max.to_string(), cx));
+                }
+                on(this, number.min(i64::from(max)) as u32);
+            },
+        );
+        field(label, &t, input)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ftext(
         &mut self,
@@ -130,7 +163,7 @@ impl Kestrel {
         self.check(cx, id, checked, text, move |this, value, _| on(this, value))
     }
 
-    fn seg(
+    pub fn seg(
         &self,
         cx: &mut Context<Self>,
         id: &'static str,
@@ -998,6 +1031,56 @@ impl Kestrel {
             .child(section(&t, true).child(hdr))
     }
 
+    /// The Quality fields of the "Target VMAF" mode.
+    fn target_vmaf_body(
+        &mut self,
+        form: &TranscodeForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = self.theme();
+        let target = self.fnum_max(
+            cx,
+            window,
+            "tr-target-vmaf",
+            "Target VMAF (50 to 99)",
+            form.target_vmaf,
+            99,
+            |this, n| this.form.target_vmaf = n,
+        );
+        let limit = self.fnum_max(
+            cx,
+            window,
+            "tr-target-size",
+            "Largest size (% of source)",
+            form.target_max_size,
+            1000,
+            |this, n| this.form.target_max_size = n,
+        );
+        let hdr = self
+            .library
+            .current_source()
+            .and_then(|source| source.metadata())
+            .and_then(|metadata| metadata.video.as_ref())
+            .is_some_and(|video| video.hdr);
+        let (hint, color) = match form.vmaf_target_problem(hdr) {
+            Some(problem) => (problem, t.warn),
+            None => (
+                "Kestrel test-encodes samples of the video to find a CRF that just reaches \
+                 this score, then encodes the whole file. A size of 0 means no limit. The \
+                 preview and the size estimate use a typical CRF until then.",
+                t.faint,
+            ),
+        };
+        div().child(grid(2).child(target).child(limit)).child(
+            div()
+                .mt(px(8.0))
+                .text_size(px(12.0))
+                .text_color(color)
+                .child(hint),
+        )
+    }
+
     fn tab_video(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme();
         let form = self.form.clone();
@@ -1107,6 +1190,8 @@ impl Kestrel {
                         .text_color(t.faint)
                         .child(form.quality_hint()),
                 )
+        } else if form.is_target_vmaf() {
+            self.target_vmaf_body(&form, window, cx)
         } else {
             let bitrate = self.fnum(
                 cx,
@@ -1151,7 +1236,14 @@ impl Kestrel {
                     .child(section_title("Quality", &t).flex_none())
                     .child(div().flex_none().child(rate_seg)),
             )
-            .child(quality_body);
+            .child(quality_body)
+            .child(div().mt(px(12.0)).child(self.fcheck(
+                cx,
+                "tr-score-output",
+                "Score the finished file with VMAF (takes extra time)",
+                form.score_output,
+                |this, on| this.form.score_output = on,
+            )));
         let supports_advanced = form.encoder.supports_advanced_options();
         let advanced = self.ftext(
             cx,

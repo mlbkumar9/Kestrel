@@ -42,6 +42,8 @@ pub struct JobSettings {
     /// Chapter names that replace the source titles, in order; empty keeps the source titles.
     pub chapter_names: Vec<String>,
     pub tags: MediaTags,
+    /// Measure the VMAF of the whole finished file against its source. Encodes only.
+    pub score_output: bool,
     /// Track edits (drop, retitle, flags, external files in `track_edits.external`) for remux
     /// (stream-copy) jobs only. Transcode jobs use `subtitles.external` for imported subtitles.
     pub track_edits: crate::remux_edit::TrackEdits,
@@ -62,6 +64,7 @@ impl Default for JobSettings {
             keep_attachments: true,
             chapter_names: Vec::new(),
             tags: MediaTags::default(),
+            score_output: false,
             track_edits: crate::remux_edit::TrackEdits::default(),
         }
     }
@@ -307,6 +310,13 @@ pub enum RateControl {
     Native(f32),
     /// Average bitrate in kbit/s; `VideoEncode::passes` selects one or two passes.
     Bitrate(u32),
+    /// The CRF that reaches a VMAF score. The queue finds it with [`crate::target_quality`]
+    /// before the encode; previews and estimates use the CRF the search starts from.
+    TargetVmaf {
+        vmaf: f32,
+        /// Largest predicted video size in percent of the source file; `None` sets no limit.
+        max_size_percent: Option<u32>,
+    },
 }
 
 impl Default for RateControl {
@@ -657,7 +667,7 @@ fn frame_rate_filter(
     })
 }
 
-fn fps_mode(encode: &VideoEncode) -> Option<&'static str> {
+pub(crate) fn fps_mode(encode: &VideoEncode) -> Option<&'static str> {
     match encode.frame_rate_mode {
         FrameRateMode::Auto => None,
         FrameRateMode::Cfr => Some("cfr"),
@@ -735,6 +745,14 @@ fn clock_shift(seconds: f64) -> Option<(String, String)> {
             format!("setpts=PTS{after}({magnitude})/TB"),
         )
     })
+}
+
+/// Whether the job draws image subtitles into the picture, which no filter chain can repeat.
+pub(crate) fn burns_image_subtitle(metadata: &MediaMetadata, settings: &JobSettings) -> bool {
+    matches!(
+        burn_source(metadata, settings),
+        Ok(Some(source)) if !matches!(source, BurnSource::EmbeddedText | BurnSource::ExternalText(_))
+    )
 }
 
 /// [`video_filter_chain`] for an encode that starts `seek_seconds` into the source. FFmpeg
@@ -1690,6 +1708,10 @@ fn append_video_rate_arguments(
                 format!("{}", value.round())
             };
             append_quality_arguments(arguments, encoder, &text);
+        }
+        RateControl::TargetVmaf { .. } => {
+            let start = crate::target_quality::starting_crf(encoder).unwrap_or(23.0);
+            append_quality_arguments(arguments, encoder, &start.to_string());
         }
         RateControl::Bitrate(bitrate) => {
             push_pair(arguments, "-b:v", format!("{bitrate}k"));

@@ -156,6 +156,28 @@ impl JobRecord {
             if let Some(engine) = report.engine {
                 facts.push(("Engine", engine.label().to_owned()));
             }
+            if let Some(target) = &report.target {
+                facts.push((
+                    "VMAF target",
+                    format!(
+                        "{}: CRF {} scored {:.1} on samples ({}, {} tests)",
+                        target.target,
+                        target.best.crf,
+                        target.best.vmaf,
+                        target.model,
+                        target.probes.len()
+                    ),
+                ));
+            }
+            if let Some(score) = self.score() {
+                facts.push((
+                    "VMAF",
+                    format!(
+                        "{} on average, 75% {}, 25% {}, 1% {} (whole file)",
+                        score.average, score.p75, score.p25, score.p1
+                    ),
+                ));
+            }
             if report.passes > 1 {
                 facts.push(("Passes", report.passes.to_string()));
             }
@@ -175,6 +197,23 @@ impl JobRecord {
         facts.push(("Source", self.input.display().to_string()));
         facts.push(("Output", self.output_path().display().to_string()));
         facts
+    }
+
+    /// The row of this job in the quality table. `None` when its output was not scored.
+    pub fn score(&self) -> Option<ScoreRow> {
+        let report = self.report.as_ref()?;
+        let vmaf = report.quality.as_ref()?.vmaf?;
+        let duration = report.result.as_ref().and_then(|result| result.duration);
+        let score = |value: f64| format!("{value:.2}");
+        Some(ScoreRow {
+            name: self.name.clone(),
+            length: format_duration(duration),
+            size: report.output_bytes.map_or_else(|| "-".into(), format_size),
+            average: score(vmaf.mean),
+            p75: score(vmaf.p75),
+            p25: score(vmaf.p25),
+            p1: score(vmaf.p1),
+        })
     }
 
     /// The file the job wrote, or was meant to write.
@@ -206,6 +245,93 @@ impl JobRecord {
         }
         lines.join("\n")
     }
+}
+
+/// One encode in the quality table: 75%, 25% and 1% are percentiles of the frame scores.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScoreRow {
+    pub name: String,
+    pub length: String,
+    pub size: String,
+    pub average: String,
+    pub p75: String,
+    pub p25: String,
+    pub p1: String,
+}
+
+impl ScoreRow {
+    pub const HEADINGS: [&str; 7] = ["File", "Length", "Size", "Average", "75%", "25%", "1%"];
+
+    pub fn cells(&self) -> [&str; 7] {
+        [
+            &self.name,
+            &self.length,
+            &self.size,
+            &self.average,
+            &self.p75,
+            &self.p25,
+            &self.p1,
+        ]
+    }
+}
+
+/// Length and size of all scored encodes together.
+pub fn score_total(records: &[JobRecord]) -> String {
+    let reports = || {
+        records
+            .iter()
+            .filter(|record| record.score().is_some())
+            .filter_map(|record| record.report.as_ref())
+    };
+    let seconds: f64 = reports()
+        .filter_map(|report| report.result.as_ref()?.duration)
+        .sum();
+    let bytes: u64 = reports().filter_map(|report| report.output_bytes).sum();
+    let count = reports().count();
+    format!(
+        "{count} {}, {} in total, {}",
+        if count == 1 { "file" } else { "files" },
+        format_duration(Some(seconds)),
+        format_size(bytes)
+    )
+}
+
+/// The quality table as aligned text, in the order the jobs ran. `None` when nothing was scored.
+pub fn score_table(records: &[JobRecord]) -> Option<String> {
+    let rows: Vec<ScoreRow> = records.iter().filter_map(JobRecord::score).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let mut table = vec![ScoreRow::HEADINGS];
+    table.extend(rows.iter().map(ScoreRow::cells));
+    let width = |column: usize| {
+        table
+            .iter()
+            .map(|row| row[column].chars().count())
+            .max()
+            .unwrap_or(0)
+    };
+    let widths: [usize; 7] = std::array::from_fn(width);
+    let mut lines: Vec<String> = table
+        .iter()
+        .map(|row| {
+            let cells: Vec<String> = row
+                .iter()
+                .zip(widths)
+                .enumerate()
+                .map(|(column, (cell, width))| match column {
+                    0 => format!("{cell:<width$}"),
+                    _ => format!("{cell:>width$}"),
+                })
+                .collect();
+            cells.join(" | ")
+        })
+        .collect();
+    let rule: Vec<String> = widths.iter().map(|width| "-".repeat(*width)).collect();
+    lines.insert(1, rule.join("-+-"));
+    lines.insert(0, "Quality (VMAF)".to_owned());
+    lines.push(score_total(records));
+    Some(lines.join("\n"))
 }
 
 /// The log line of a finished job.
@@ -295,6 +421,8 @@ mod tests {
             average_speed: Some(4.0),
             source: media("h264"),
             result: Some(media("hevc")),
+            target: None,
+            quality: None,
             warnings: Vec::new(),
             error: None,
         }
@@ -356,6 +484,42 @@ mod tests {
         assert!(record.comparisons().is_empty());
         assert_eq!(record.headline().len(), 1);
         assert!(record.facts().contains(&("Error", "boom".to_owned())));
+    }
+
+    #[test]
+    fn scored_files_line_up_in_the_quality_table() {
+        use kestrel_core::metrics::{FrameRow, summarize};
+        let scored = |name: &str, scores: &[f64]| {
+            let rows: Vec<FrameRow> = scores
+                .iter()
+                .enumerate()
+                .map(|(frame, vmaf)| FrameRow {
+                    frame,
+                    vmaf: Some(*vmaf),
+                    ..FrameRow::default()
+                })
+                .collect();
+            let mut report = report();
+            report.quality = Some(summarize(&rows, None));
+            let mut record = record(report);
+            record.name = name.to_owned();
+            record
+        };
+        assert_eq!(score_table(&[record(report())]), None);
+        let records = [
+            scored("S03E01.mkv", &[90.0, 92.0, 94.0, 96.0, 98.0]),
+            record(report()),
+            scored("E2.mkv", &[100.0]),
+        ];
+        let expected = "\
+Quality (VMAF)
+File       |  Length |    Size | Average |    75% |    25% |     1%
+-----------+---------+---------+---------+--------+--------+-------
+S03E01.mkv | 0:01:40 | 50.0 MB |   94.00 |  96.00 |  92.00 |  90.08
+E2.mkv     | 0:01:40 | 50.0 MB |  100.00 | 100.00 | 100.00 | 100.00
+2 files, 0:03:20 in total, 100 MB";
+        assert_eq!(score_table(&records).unwrap(), expected);
+        assert!(records[0].as_text().contains("VMAF: 94.00 on average"));
     }
 
     #[test]
