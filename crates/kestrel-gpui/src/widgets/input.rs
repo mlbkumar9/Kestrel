@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use crate::theme::{RADIUS_CONTROL, Theme};
+use crate::widgets::without_line_breaks;
 
 actions!(
     kestrel_text_input,
@@ -545,7 +546,7 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let theme = *cx.global::<Theme>();
         let input = self.input.read(cx);
-        let content = input.content.clone();
+        let content = without_line_breaks(input.content.clone());
         let content_is_empty = content.is_empty();
         let full_text = content.to_string();
         let selected = input.selected.clone();

@@ -205,12 +205,31 @@ pub fn mono(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// `text` for gpui's single-line shaper, which panics on line breaks (a file name can hold one).
+/// Control characters become spaces of the same byte length, so text positions stay valid.
+pub fn without_line_breaks(text: SharedString) -> SharedString {
+    let breaks =
+        |character: char| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}');
+    if !text.contains(breaks) {
+        return text;
+    }
+    let mut line = String::with_capacity(text.len());
+    for character in text.chars() {
+        if breaks(character) {
+            line.extend(std::iter::repeat_n(' ', character.len_utf8()));
+        } else {
+            line.push(character);
+        }
+    }
+    line.into()
+}
+
 /// One line of text that ends in an ellipsis where its box ends. Font, size and colour come from
 /// the styles around it. gpui's `truncate` keeps the first width it is measured at, which inside
 /// flexible table columns is not the final one, so this fits the text while painting. It fills a
 /// flex row or a block.
 pub fn one_line(text: impl Into<SharedString>) -> Div {
-    let text = text.into();
+    let text = without_line_breaks(text.into());
     div().relative().flex_1().min_w_0().h(px(20.0)).child(
         canvas(
             |_, _, _| (),
@@ -348,4 +367,19 @@ pub fn thumb(image: Option<&Path>, t: &Theme) -> Div {
             .rounded(px(4.0))
             .object_fit(gpui::ObjectFit::Cover)
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_breaks_become_spaces_of_the_same_length() {
+        let shown = |text: &str| without_line_breaks(text.to_owned().into()).to_string();
+        assert_eq!(shown("Film é.mkv"), "Film é.mkv");
+        assert_eq!(shown("a\nb\r\nc.mkv"), "a b  c.mkv");
+        let odd = "a\u{85}b\u{2029}c";
+        assert_eq!(shown(odd), "a  b   c");
+        assert_eq!(shown(odd).len(), odd.len());
+    }
 }

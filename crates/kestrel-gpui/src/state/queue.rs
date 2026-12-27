@@ -131,6 +131,8 @@ pub struct QueueState {
     pub paused: bool,
     /// Jobs of the current run, or of the last one while nothing runs.
     run: BTreeSet<u64>,
+    /// Jobs of that run that succeeded, in the order they finished.
+    completed: Vec<u64>,
     pub started: Option<Instant>,
     pub when_done: usize,
 }
@@ -266,6 +268,7 @@ impl QueueState {
     pub fn begin_run(&mut self, jobs: impl IntoIterator<Item = u64>, continuing: bool) {
         if !continuing || self.started.is_none() {
             self.run.clear();
+            self.completed.clear();
             self.started = Some(Instant::now());
         }
         self.run.extend(jobs);
@@ -310,13 +313,15 @@ impl QueueState {
         }
     }
 
-    /// The newest file the last run wrote.
+    /// The newest file the last run wrote. A retried job keeps its row, so the lowest row is not
+    /// always the last to finish.
     pub fn last_output(&self) -> Option<PathBuf> {
-        self.run_jobs()
-            .filter(|job| job.status == JobStatus::Done)
+        self.completed
+            .iter()
+            .rev()
+            .filter_map(|id| self.jobs.iter().find(|job| job.id == *id))
             .map(|job| job.output_path().clone())
-            .filter(|path| path.exists())
-            .last()
+            .find(|path| path.exists())
     }
 
     pub fn elapsed_seconds(&self) -> f64 {
@@ -352,6 +357,9 @@ impl QueueState {
                 } else {
                     job.note = None;
                     job.progress = None;
+                }
+                if *status == FileStatus::Success && !self.completed.contains(job_id) {
+                    self.completed.push(*job_id);
                 }
             }
             WorkerEvent::JobNote {
@@ -599,6 +607,29 @@ mod tests {
         queue.apply(&progress(3, 1.0, 1.0));
         assert_eq!(queue.position(), Some((2, 2)));
         assert_eq!(queue.summary().done, 1);
+    }
+
+    #[test]
+    fn the_last_output_is_the_one_that_finished_last() {
+        // Files that exist, so the outputs count as written.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let [first, second] = ["Cargo.toml", "src/main.rs"].map(|name| root.join(name));
+        let mut queue = QueueState::default();
+        for output in [&first, &second] {
+            queue.add(fixtures::job("in.mkv", &output.to_string_lossy()));
+        }
+        queue.begin_run([1, 2], false);
+        assert_eq!(queue.last_output(), None);
+        queue.apply(&update(1, FileStatus::Error));
+        queue.retry(1);
+        queue.apply(&update(2, FileStatus::Success));
+        assert_eq!(queue.last_output(), Some(second));
+        // The retried job keeps the first row and finishes last.
+        queue.begin_run([3], true);
+        queue.apply(&update(3, FileStatus::Success));
+        assert_eq!(queue.last_output(), Some(first));
+        queue.begin_run([], false);
+        assert_eq!(queue.last_output(), None);
     }
 
     #[test]

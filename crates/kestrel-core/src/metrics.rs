@@ -185,19 +185,32 @@ fn push_range_input(arguments: &mut Vec<OsString>, range: Option<MetricRange>, i
     arguments.push(input.as_os_str().to_owned());
 }
 
+/// How an encode's frames find theirs in the reference. Matroska rounds timestamps to a
+/// millisecond, so FFmpeg's default (the reference frame at or before the encode's) would compare
+/// many frames of an MKV encode with the frame before theirs in an MP4 source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Pairing {
+    /// The filters pick the nearest timestamp.
+    Nearest,
+    /// For FFmpeg builds whose filters cannot: the reference runs [`REFERENCE_LEAD_US`] early, so
+    /// the frame at or before the encode's is the right one in spite of the rounding.
+    EarlyReference,
+}
+
+/// More than rounding moves a timestamp, less than a frame lasts.
+const REFERENCE_LEAD_US: u32 = 2_000;
+
 /// The FFmpeg arguments that measure `distorted` against the reference. The distorted clip is
 /// the main input (input 0) and the reference the second, as libvmaf expects. Log files are
 /// plain relative names: run the command with the scratch directory as its working directory.
 ///
-/// Frames are paired by the nearest timestamp. Matroska rounds timestamps to a millisecond, so
-/// FFmpeg's default (the reference frame at or before the encode's) would compare many frames of
-/// an MKV encode with the frame before theirs in an MP4 source.
+/// Frames are paired by the nearest timestamp; see [`Pairing`].
 pub fn build_arguments(
     settings: &MetricsSettings,
     distorted: &Path,
     geometry: Geometry,
 ) -> Result<Vec<OsString>, String> {
-    arguments_with_filters(settings, distorted, geometry, &[])
+    arguments_with_filters(settings, distorted, geometry, &[], Pairing::Nearest)
 }
 
 /// [`build_arguments`] with filters that the reference goes through first.
@@ -206,6 +219,7 @@ fn arguments_with_filters(
     distorted: &Path,
     geometry: Geometry,
     reference_filters: &[String],
+    pairing: Pairing,
 ) -> Result<Vec<OsString>, String> {
     let filters = settings.enabled_filters();
     let Some(last) = filters.len().checked_sub(1) else {
@@ -227,16 +241,24 @@ fn arguments_with_filters(
     push_range_input(&mut arguments, settings.range, &settings.reference);
 
     let pixel_format = geometry.pixel_format;
+    let (reference_start, sync) = match pairing {
+        Pairing::Nearest => ("setpts=PTS-STARTPTS".to_owned(), ":ts_sync_mode=nearest"),
+        // The default time base of a source can be as coarse as one frame.
+        Pairing::EarlyReference => (
+            format!("settb=AVTB,setpts=PTS-STARTPTS-{REFERENCE_LEAD_US}"),
+            "",
+        ),
+    };
     let mut graph = vec![
         format!(
             "[0:v:0]scale={}:{}:flags=bicubic,format={pixel_format},setpts=PTS-STARTPTS[dis]",
             geometry.width, geometry.height
         ),
         if reference_filters.is_empty() {
-            format!("[1:v:0]format={pixel_format},setpts=PTS-STARTPTS[ref]")
+            format!("[1:v:0]format={pixel_format},{reference_start}[ref]")
         } else {
             format!(
-                "[1:v:0]{},scale={}:{}:flags=bicubic,format={pixel_format},setpts=PTS-STARTPTS[ref]",
+                "[1:v:0]{},scale={}:{}:flags=bicubic,format={pixel_format},{reference_start}[ref]",
                 reference_filters.join(","),
                 geometry.width,
                 geometry.height
@@ -261,12 +283,12 @@ fn arguments_with_filters(
         };
         let options = match *name {
             "libvmaf" => format!(
-                "libvmaf=model=version={model}:log_fmt=json:log_path={VMAF_LOG}:n_threads={}:shortest=1:ts_sync_mode=nearest",
+                "libvmaf=model=version={model}:log_fmt=json:log_path={VMAF_LOG}:n_threads={}:shortest=1{sync}",
                 settings.threads.max(1)
             ),
-            "psnr" => format!("psnr=stats_file={PSNR_LOG}:shortest=1:ts_sync_mode=nearest"),
-            "ssim" => format!("ssim=stats_file={SSIM_LOG}:shortest=1:ts_sync_mode=nearest"),
-            _ => format!("xpsnr=stats_file={XPSNR_LOG}:shortest=1:ts_sync_mode=nearest"),
+            "psnr" => format!("psnr=stats_file={PSNR_LOG}:shortest=1{sync}"),
+            "ssim" => format!("ssim=stats_file={SSIM_LOG}:shortest=1{sync}"),
+            _ => format!("xpsnr=stats_file={XPSNR_LOG}:shortest=1{sync}"),
         };
         graph.push(format!("[{dis}][{reference}]{options}[o{index}]"));
     }
@@ -879,6 +901,22 @@ fn check_filters(ffmpeg: &Path, wanted: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// The pairing that every wanted filter of this FFmpeg supports. Older builds have no
+/// `ts_sync_mode` and refuse a graph that sets it.
+fn supported_pairing(ffmpeg: &Path, wanted: &[&str]) -> Result<Pairing, String> {
+    for name in wanted {
+        let output = tools::command(ffmpeg)
+            .args(["-hide_banner", "-h", &format!("filter={name}")])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("Failed to start FFmpeg: {error}"))?;
+        if !String::from_utf8_lossy(&output.stdout).contains("ts_sync_mode") {
+            return Ok(Pairing::EarlyReference);
+        }
+    }
+    Ok(Pairing::Nearest)
+}
+
 fn read_log(directory: &Path, name: &str) -> Result<String, String> {
     std::fs::read_to_string(directory.join(name))
         .map_err(|error| format!("FFmpeg wrote no {name}: {error}"))
@@ -895,6 +933,7 @@ struct FileJob<'a> {
     reference_filters: &'a [String],
     /// Subtitle file those filters name, copied next to the logs.
     subtitle: Option<&'a Path>,
+    pairing: Pairing,
 }
 
 fn measure_file(
@@ -911,8 +950,13 @@ fn measure_file(
         std::fs::copy(subtitle, scratch.0.join(name))
             .map_err(|error| format!("Could not copy the subtitle file: {error}"))?;
     }
-    let arguments =
-        arguments_with_filters(settings, job.distorted, job.geometry, job.reference_filters)?;
+    let arguments = arguments_with_filters(
+        settings,
+        job.distorted,
+        job.geometry,
+        job.reference_filters,
+        job.pairing,
+    )?;
     commands.push(tools::display_command(job.ffmpeg, &arguments));
     run_ffmpeg(
         job.ffmpeg,
@@ -984,7 +1028,9 @@ pub fn run_metrics(
             settings.reference.display()
         )));
     }
-    check_filters(&ffmpeg, &settings.enabled_filters())?;
+    let filters = settings.enabled_filters();
+    check_filters(&ffmpeg, &filters)?;
+    let pairing = supported_pairing(&ffmpeg, &filters)?;
 
     let mut absolute = settings.clone();
     absolute.reference = absolute_path(&settings.reference)?;
@@ -1037,6 +1083,7 @@ pub fn run_metrics(
                     total_seconds,
                     reference_filters: &[],
                     subtitle: None,
+                    pairing,
                 };
                 measure_file(&job, control, &mut commands, &mut report)
             });
@@ -1109,6 +1156,7 @@ pub(crate) fn score_encode(
         total_seconds: encode.result.duration.filter(|seconds| *seconds > 0.0),
         reference_filters: encode.filters,
         subtitle: encode.subtitle,
+        pairing: supported_pairing(&ffmpeg.path, &["libvmaf"])?,
     };
     let mut commands = Vec::new();
     let measured = measure_file(&job, control, &mut commands, progress);
@@ -1343,6 +1391,28 @@ XPSNR average, 48 frames  y: 29.3112  u: 30.3065  v: 29.9415  (minimum: 29.3112)
             "-",
         ];
         assert_eq!(args, expected);
+    }
+
+    #[test]
+    fn older_ffmpeg_gets_an_early_reference_instead_of_the_sync_option() {
+        let arguments = arguments_with_filters(
+            &settings(),
+            Path::new("dis.mkv"),
+            hd(),
+            &[],
+            Pairing::EarlyReference,
+        )
+        .unwrap();
+        let graph = arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy())
+            .find(|argument| argument.contains("libvmaf"))
+            .unwrap();
+        assert!(!graph.contains("ts_sync_mode"), "{graph}");
+        assert!(
+            graph.contains("format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS-2000[ref]"),
+            "{graph}"
+        );
     }
 
     #[test]

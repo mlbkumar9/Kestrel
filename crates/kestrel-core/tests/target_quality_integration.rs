@@ -400,3 +400,47 @@ fn the_size_limit_counts_the_audio() {
     assert!(percent > video + 0.1, "{percent} {video}");
     assert!(run(Some(percent + 1.0)).is_ok());
 }
+
+#[test]
+fn the_size_limit_counts_the_silence_that_aligns_late_audio() {
+    let Some(env) = env("aligned-audio", "libx265") else {
+        return;
+    };
+    let mut request = request(&env, fast(VideoEncoder::X265), 90.0);
+    // The same video with audio that starts after 1.5 of its 2 seconds.
+    let late = env.directory.join("late.mkv");
+    let output = tools::command(&env.tools.ffmpeg.as_ref().unwrap().path)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&request.input)
+        .args(["-itsoffset", "1.5", "-f", "lavfi"])
+        .args(["-i", "sine=duration=0.5"])
+        .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy"])
+        .arg(&late)
+        .output()
+        .expect("ffmpeg runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let ffprobe = &env.tools.ffprobe.as_ref().unwrap().path;
+    request.metadata = mkv::read_metadata(None, Some(ffprobe), &late).expect("metadata");
+    request.input = late;
+    // Constant bit rate, so silence takes as much space as sound.
+    request.settings.audio.codec = AudioChoice::Ac3;
+    // No room at all: the error names the predicted size.
+    request.max_size_percent = Some(0.1);
+    let mut percent = |align| {
+        request.settings.align_av_start = align;
+        match target_quality::find_crf(&request, &TargetControl::default(), &mut |_| {}) {
+            Err(TargetError::TooLarge { percent, .. }) => percent,
+            other => panic!("{other:?}"),
+        }
+    };
+    let source = fs::metadata(env.directory.join("late.mkv")).unwrap().len() as f64;
+    let (as_it_is, aligned) = (percent(false), percent(true));
+    let added = (aligned - as_it_is) / 100.0 * source;
+    println!("alignment adds {added:.0} bytes");
+    // 1.5 s of AC-3 at 128 kbit/s or more.
+    assert!(added > 20_000.0, "{as_it_is} {aligned} {added}");
+}

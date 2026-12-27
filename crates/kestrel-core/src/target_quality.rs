@@ -41,6 +41,10 @@ const SECONDS_PER_SAMPLE: f64 = 12.0 * 60.0;
 const TOLERANCE: f64 = 0.25;
 /// How far under the target the best score may be for the search to look for a peak.
 const PEAK_MARGIN: f64 = 0.5;
+/// The same while CRF values at least [`WIDE_GAP`] apart next to the best score are untested: a
+/// higher peak can hide between them.
+const WIDE_GAP_MARGIN: f64 = 2.0;
+const WIDE_GAP: f64 = 8.0;
 /// CRF values tried at most.
 const MAX_ROUNDS: usize = 8;
 
@@ -319,7 +323,7 @@ fn search(
                 stride = steps * 2;
                 (low + steps).min(scale.last_index())
             }
-            (None, Some((0, _))) => match near_miss(&tested, target) {
+            (None, Some((0, _))) => match near_miss(&tested, target, scale.step) {
                 Some(next) => next,
                 None => break,
             },
@@ -349,20 +353,23 @@ fn highest_score(tested: &BTreeMap<i32, Probe>) -> Option<(i32, Probe)> {
 }
 
 /// Where to look once even the lowest CRF missed. SVT-AV1 can score best a few steps above it,
-/// so a target within [`PEAK_MARGIN`] of the best score is tried next to that score: in the
-/// middle of the wider gap beside it.
-fn near_miss(tested: &BTreeMap<i32, Probe>, target: f64) -> Option<i32> {
+/// so a target a little over the best score is tried next to that score: in the middle of the
+/// wider gap beside it, the lower one when both are the same.
+fn near_miss(tested: &BTreeMap<i32, Probe>, target: f64, step: f64) -> Option<i32> {
     let (peak, best) = highest_score(tested)?;
-    if target - best.vmaf > PEAK_MARGIN {
-        return None;
-    }
     let below = tested.range(..peak).next_back().map(|(index, _)| *index);
     let above = tested.range(peak + 1..).next().map(|(index, _)| *index);
-    let next = [below, above]
+    let next = [above, below]
         .into_iter()
         .flatten()
         .max_by_key(|other| (other - peak).abs())?;
-    ((next - peak).abs() > 1).then_some((next + peak) / 2)
+    let gap = (next - peak).abs();
+    let margin = if f64::from(gap) * step >= WIDE_GAP {
+        WIDE_GAP_MARGIN
+    } else {
+        PEAK_MARGIN
+    };
+    (gap > 1 && target - best.vmaf <= margin).then_some((next + peak) / 2)
 }
 
 static NEXT_SEARCH: AtomicUsize = AtomicUsize::new(0);
@@ -520,6 +527,8 @@ fn audio_bytes(
     let (_, mut audio_job) = sample_job(metadata, encode, 0.0);
     audio_job.audio = settings.audio.clone();
     audio_job.container = settings.container;
+    // Fills a late start with silence, which takes space too.
+    audio_job.align_av_start = settings.align_av_start;
     let output = scratch.join("audio.mkv");
     let mut bytes = 0;
     let mut measured = 0.0;
@@ -854,6 +863,30 @@ mod tests {
             panic!("94.5 is out of reach");
         };
         assert!(best.vmaf > peaked(8.0), "{best:?} is not the best score");
+    }
+
+    #[test]
+    fn a_peak_inside_a_wide_gap_is_found() {
+        let points = [
+            (8.0, 94.35),
+            (13.0, 95.05),
+            (16.0, 94.4),
+            (20.0, 94.1),
+            (32.0, 91.6),
+            (63.0, 70.0),
+        ];
+        let peaked = |crf: f64| {
+            let next = points.iter().position(|(at, _)| *at >= crf).unwrap().max(1);
+            let ((x0, y0), (x1, y1)) = (points[next - 1], points[next]);
+            y0 + (crf - x0) / (x1 - x0) * (y1 - y0)
+        };
+        let (best, probes) = run(VideoEncoder::SvtAv1, 95.0, peaked).unwrap();
+        assert_eq!(best.crf, 13.0, "{probes:?}");
+        // Far out of reach: the gaps are not worth a test.
+        let TargetError::Unreachable { .. } = run(VideoEncoder::SvtAv1, 98.0, peaked).unwrap_err()
+        else {
+            panic!("98 is out of reach");
+        };
     }
 
     #[test]
