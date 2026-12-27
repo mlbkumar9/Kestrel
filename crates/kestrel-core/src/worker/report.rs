@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::mkv::MediaMetadata;
+use crate::target_quality::TargetOutcome;
 
 use super::RemuxEngine;
 
@@ -61,6 +62,8 @@ pub struct JobReport {
     pub source: MediaMetadata,
     /// The finished file, probed.
     pub result: Option<MediaMetadata>,
+    /// How the CRF was found, for a job with a VMAF target.
+    pub target: Option<TargetOutcome>,
     pub warnings: Vec<String>,
     /// Why the job failed or stopped.
     pub error: Option<String>,
@@ -85,6 +88,7 @@ impl JobReport {
             average_speed: None,
             source: MediaMetadata::default(),
             result: None,
+            target: None,
             warnings: Vec::new(),
             error: None,
         }

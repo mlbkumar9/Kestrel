@@ -230,6 +230,41 @@ fn constant_quality_maps_to_the_native_encoder_value() {
 }
 
 #[test]
+fn a_vmaf_target_maps_to_the_job_and_back() {
+    let mut form = TranscodeForm {
+        encoder: VideoEncoder::X265,
+        rate_mode: 2,
+        target_vmaf: 93,
+        target_max_size: 0,
+        multipass: true,
+        ..TranscodeForm::default()
+    };
+    let settings = form.to_job_settings();
+    let VideoSettings::Encode(encode) = &settings.video else {
+        panic!("expected an encode");
+    };
+    assert_eq!(
+        encode.rate,
+        RateControl::TargetVmaf {
+            vmaf: 93.0,
+            max_size_percent: None
+        }
+    );
+    assert_eq!(encode.passes, 1);
+    let back = TranscodeForm::from_job_settings("x", &settings);
+    assert!(back.is_target_vmaf());
+    assert_eq!((back.target_vmaf, back.target_max_size), (93, 0));
+    assert!(back.video_summary().ends_with("VMAF 93"));
+    // A half-typed value stays within what the search accepts.
+    form.target_vmaf = 9;
+    assert_eq!(form.vmaf_target(), 50);
+    assert_eq!(form.vmaf_target_problem(false), None);
+    assert!(form.vmaf_target_problem(true).is_some());
+    form.encoder = VideoEncoder::X264;
+    assert!(form.vmaf_target_problem(false).is_some());
+}
+
+#[test]
 fn every_builtin_preset_loads_and_maps_back() {
     for preset in builtins(&EncoderSet::default()) {
         let form = TranscodeForm::from_job_settings(&preset.name, &preset.settings);

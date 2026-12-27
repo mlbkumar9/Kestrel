@@ -135,10 +135,11 @@ A 10-bit entry encodes in 10-bit even from an 8-bit source. That avoids banding 
 
 ### Quality
 
-Pick **Constant quality** or **Average bitrate**.
+Pick **Constant quality**, **Average bitrate** or **Target VMAF**.
 
 - **Constant quality** sets a slider between *Higher quality* and *Smaller file*. The number is the encoder's own constant-quality value: CRF for software encoders, CQ for hardware encoders. A lower number means higher quality and a larger file. A hint under the slider describes the range.
 - **Average bitrate** sets a target in kbit/s. The size is predictable, and quality varies with the scene. **Multi-pass encoding** runs two passes: a first pass to analyse the video, and a second to spend the bits well. It is for software encoders only. **Turbo analysis pass** speeds up the first pass; turn it off to analyse more slowly (`slow-firstpass=1` for x264 and x265).
+- **Target VMAF** finds the CRF for you. See [Encoding to a VMAF score](#encoding-to-a-vmaf-score).
 
 ### Encoder options
 
@@ -167,6 +168,23 @@ Notes:
 - A hardware encoder needs a lower number than x264 or x265 for the same look.
 - To get a smaller file, raise the number by 2 or 3 first, or move the speed slider toward Smaller.
 - How Kestrel passes the value: `-crf` for x264, x265 and SVT-AV1; `-crf` with `-b:v 0` for libaom and VP9; `-cq` with `-rc vbr` for NVENC; `-global_quality` for QSV; `-qp_i`, `-qp_p`, `-qp_b` with `-rc cqp` for AMF; `-q:v` for VideoToolbox; `-qp` with `-rc_mode CQP` for VAAPI.
+
+### Encoding to a VMAF score
+
+VMAF rates how close an encode looks to its source, from 0 to 100. With **Target VMAF** you choose the score and Kestrel finds the CRF that reaches it, for each file. It works with x265 (8, 10 and 12-bit) and SVT-AV1.
+
+| Field | What it does |
+|---|---|
+| Target VMAF | The score to reach, 50 to 99. The default is 95. A higher score gives a larger file. |
+| Largest size | The job fails, and writes no file, if reaching the score would take more than this share of the source size. The default is 80%. 0 means no limit. |
+
+When the job runs, Kestrel cuts up to five 10-second samples from the source, or uses the whole of a short video. It encodes them with your settings at one CRF after another, and scores each result, until it has a CRF that reaches the target and stays close to it. Then it encodes the whole file at that CRF. The Queue shows the test it is on, and **Stop** ends the search. Activity lists each CRF that was tested with its score.
+
+- The search adds the time of several short encodes to each job. It pays off on long videos.
+- The score comes from the samples, so the whole file can differ a little. Check it on the [Metrics](../USAGE.md#metrics) page.
+- VMAF compares standard dynamic range video. For an HDR source, tone map to SDR or use constant quality.
+- The preview, **Measure on a sample** and the size estimate use a typical CRF, because the real one is not known until the job runs.
+- The job needs an FFmpeg build with the `libvmaf` filter. The Windows build that Kestrel bundles has it.
 
 ### Two-pass and bitrate
 

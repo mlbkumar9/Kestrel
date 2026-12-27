@@ -998,6 +998,54 @@ impl Kestrel {
             .child(section(&t, true).child(hdr))
     }
 
+    /// The Quality fields of the "Target VMAF" mode.
+    fn target_vmaf_body(
+        &mut self,
+        form: &TranscodeForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = self.theme();
+        let target = self.fnum(
+            cx,
+            window,
+            "tr-target-vmaf",
+            "Target VMAF (50 to 99)",
+            i64::from(form.target_vmaf),
+            |this, n| this.form.target_vmaf = n.clamp(0, 99) as u32,
+        );
+        let limit = self.fnum(
+            cx,
+            window,
+            "tr-target-size",
+            "Largest size (% of source)",
+            i64::from(form.target_max_size),
+            |this, n| this.form.target_max_size = n.clamp(0, 1000) as u32,
+        );
+        let hdr = self
+            .library
+            .current_source()
+            .and_then(|source| source.metadata())
+            .and_then(|metadata| metadata.video.as_ref())
+            .is_some_and(|video| video.hdr);
+        let (hint, color) = match form.vmaf_target_problem(hdr) {
+            Some(problem) => (problem, t.warn),
+            None => (
+                "Kestrel test-encodes samples of the video to find a CRF that just reaches \
+                 this score, then encodes the whole file. A size of 0 means no limit. The \
+                 preview and the size estimate use a typical CRF until then.",
+                t.faint,
+            ),
+        };
+        div().child(grid(2).child(target).child(limit)).child(
+            div()
+                .mt(px(8.0))
+                .text_size(px(12.0))
+                .text_color(color)
+                .child(hint),
+        )
+    }
+
     fn tab_video(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme();
         let form = self.form.clone();
@@ -1107,6 +1155,8 @@ impl Kestrel {
                         .text_color(t.faint)
                         .child(form.quality_hint()),
                 )
+        } else if form.is_target_vmaf() {
+            self.target_vmaf_body(&form, window, cx)
         } else {
             let bitrate = self.fnum(
                 cx,

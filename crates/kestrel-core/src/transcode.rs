@@ -307,6 +307,13 @@ pub enum RateControl {
     Native(f32),
     /// Average bitrate in kbit/s; `VideoEncode::passes` selects one or two passes.
     Bitrate(u32),
+    /// The CRF that reaches a VMAF score. The queue finds it with [`crate::target_quality`]
+    /// before the encode; previews and estimates use the CRF the search starts from.
+    TargetVmaf {
+        vmaf: f32,
+        /// Largest predicted video size in percent of the source file; `None` sets no limit.
+        max_size_percent: Option<u32>,
+    },
 }
 
 impl Default for RateControl {
@@ -1690,6 +1697,10 @@ fn append_video_rate_arguments(
                 format!("{}", value.round())
             };
             append_quality_arguments(arguments, encoder, &text);
+        }
+        RateControl::TargetVmaf { .. } => {
+            let start = crate::target_quality::starting_crf(encoder).unwrap_or(23.0);
+            append_quality_arguments(arguments, encoder, &start.to_string());
         }
         RateControl::Bitrate(bitrate) => {
             push_pair(arguments, "-b:v", format!("{bitrate}k"));

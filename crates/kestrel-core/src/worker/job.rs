@@ -5,9 +5,11 @@ use std::time::{Instant, SystemTime};
 
 use crate::mkv;
 use crate::subtitles::prepare_text_subtitle;
+use crate::target_quality::{self, TargetProgress, TargetRequest, TargetStage};
 use crate::tools;
 use crate::transcode::{
-    Crop, Deinterlace, JobResources, VideoSettings, is_text_subtitle, selected_burn_in_subtitle,
+    Crop, Deinterlace, JobResources, RateControl, VideoSettings, is_text_subtitle,
+    selected_burn_in_subtitle,
 };
 
 use super::command::{PassLogs, mkvmerge_engine_eligible, prepare_chapter_names};
@@ -152,11 +154,14 @@ fn process_job(
         )?;
     }
     probe_added_files(job, spec, events);
-    let job = &*job;
     let compat_warnings = crate::compat::job_warnings(&job.metadata, &job.settings);
     for warning in &compat_warnings {
         events.job_log(job.id, LogLevel::Warning, warning.clone());
     }
+    if !spec.dry_run {
+        find_target_crf(job, spec, control, events, report)?;
+    }
+    let job = &*job;
 
     let burn_in = selected_burn_in_subtitle(&job.metadata, &job.settings)
         .filter(|(_, track)| is_text_subtitle(&track.codec_id))
@@ -266,6 +271,78 @@ fn process_job(
     )
     .ok();
     Ok(())
+}
+
+/// For a job with a VMAF target: finds the CRF and sets it as the job's rate control.
+fn find_target_crf(
+    job: &mut JobSpec,
+    spec: &QueueSpec,
+    control: &WorkerControl,
+    events: &Events,
+    report: &mut JobReport,
+) -> Result<(), String> {
+    let VideoSettings::Encode(encode) = &job.settings.video else {
+        return Ok(());
+    };
+    let RateControl::TargetVmaf {
+        vmaf,
+        max_size_percent,
+    } = encode.rate
+    else {
+        return Ok(());
+    };
+    let request = TargetRequest {
+        tools: spec.tools.clone(),
+        encoders: spec.encoders.clone(),
+        input: job.input.clone(),
+        metadata: job.metadata.clone(),
+        settings: job.settings.clone(),
+        target: f64::from(vmaf),
+        max_size_percent: max_size_percent.map(f64::from),
+    };
+    let guard = control.begin_search(job.id);
+    let mut shown = None;
+    let outcome = target_quality::find_crf(&request, &guard.search, &mut |progress| {
+        let percent = (progress.fraction * 100.0) as u32;
+        if shown != Some((progress.stage, percent)) {
+            shown = Some((progress.stage, percent));
+            events.send(WorkerEvent::JobNote {
+                job_id: job.id,
+                text: search_note(vmaf, &progress),
+            });
+        }
+    })
+    .map_err(|error| error.to_string())?;
+    for probe in &outcome.probes {
+        let text = format!("CRF {} scores VMAF {:.2}", probe.crf, probe.vmaf);
+        events.job_log(job.id, LogLevel::Info, text);
+    }
+    let best = outcome.best;
+    let text = format!(
+        "Encoding at CRF {} for VMAF {vmaf} ({} test encodes)",
+        best.crf,
+        outcome.probes.len()
+    );
+    events.job_log(job.id, LogLevel::Info, text.clone());
+    events.send(WorkerEvent::JobNote {
+        job_id: job.id,
+        text,
+    });
+    if let VideoSettings::Encode(encode) = &mut job.settings.video {
+        encode.rate = RateControl::Native(best.crf as f32);
+    }
+    report.target = Some(outcome);
+    Ok(())
+}
+
+fn search_note(target: f32, progress: &TargetProgress) -> String {
+    let percent = (progress.fraction * 100.0) as u32;
+    match progress.stage {
+        TargetStage::Sampling => format!("VMAF {target}: preparing samples {percent}%"),
+        TargetStage::Testing { round, crf } => {
+            format!("VMAF {target}: test {round} at CRF {crf}, {percent}%")
+        }
+    }
 }
 
 fn plan_command(

@@ -7,9 +7,16 @@ use kestrel_core::target_quality::{
     self, TargetControl, TargetError, TargetProgress, TargetRequest, TargetStage,
 };
 use kestrel_core::tools::{self, Toolchain};
-use kestrel_core::transcode::{Crop, JobSettings, VideoEncode, VideoEncoder, VideoSettings};
+use kestrel_core::transcode::{
+    Crop, JobSettings, RateControl, VideoEncode, VideoEncoder, VideoSettings,
+};
+use kestrel_core::worker::{
+    self, FileStatus, JobReport, JobSpec, QueueSpec, RemuxEngine, WorkerControl, WorkerEvent,
+};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 struct Env {
     tools: Toolchain,
@@ -176,4 +183,107 @@ fn a_size_limit_and_a_cancel_end_the_search() {
     })
     .unwrap_err();
     assert_eq!(error, TargetError::Cancelled);
+}
+
+fn queue(env: &Env, vmaf: f32, max_size_percent: Option<u32>) -> QueueSpec {
+    let encode = VideoEncode {
+        rate: RateControl::TargetVmaf {
+            vmaf,
+            max_size_percent,
+        },
+        ..fast(VideoEncoder::X265)
+    };
+    let request = request(env, encode, f64::from(vmaf));
+    QueueSpec {
+        jobs: vec![JobSpec {
+            execution: None,
+            id: 7,
+            input: request.input,
+            output: env.directory.join("out.mkv"),
+            metadata: request.metadata,
+            settings: request.settings,
+        }],
+        tools: request.tools,
+        encoders: request.encoders,
+        remux_engine: RemuxEngine::Ffmpeg,
+        existing: Default::default(),
+        dry_run: false,
+        parallel_jobs: 1,
+        keep_source_dates: false,
+    }
+}
+
+fn report(events: &[WorkerEvent]) -> &JobReport {
+    events
+        .iter()
+        .find_map(|event| match event {
+            WorkerEvent::JobFinished { report, .. } => Some(report.as_ref()),
+            _ => None,
+        })
+        .expect("a report")
+}
+
+#[test]
+fn a_queue_job_encodes_at_the_crf_it_found() {
+    let Some(env) = env("queue", "libx265") else {
+        return;
+    };
+    let events = worker::run_queue_blocking(queue(&env, 90.0, None));
+    let report = report(&events);
+    assert_eq!(report.error, None);
+    let target = report.target.as_ref().expect("the search is reported");
+    let command = events
+        .iter()
+        .find_map(|event| match event {
+            WorkerEvent::Command { display, .. } => Some(display.clone()),
+            _ => None,
+        })
+        .expect("a command");
+    assert!(
+        command.contains(&format!("-crf {} ", target.best.crf)),
+        "{command}"
+    );
+    assert!(env.directory.join("out.mkv").is_file());
+    let notes = events.iter().filter(|event| {
+        matches!(event, WorkerEvent::JobNote { text, .. }
+            if text.starts_with("VMAF 90: test"))
+    });
+    assert!(notes.count() > 0);
+}
+
+#[test]
+fn a_queue_job_over_the_size_limit_writes_no_file() {
+    let Some(env) = env("queue-limit", "libx265") else {
+        return;
+    };
+    let events = worker::run_queue_blocking(queue(&env, 98.0, Some(1)));
+    let error = report(&events).error.clone().expect("the job fails");
+    assert!(error.contains("above the limit of 1%"), "{error}");
+    assert!(!env.directory.join("out.mkv").exists());
+}
+
+#[test]
+fn stopping_a_job_ends_its_search() {
+    let Some(env) = env("queue-stop", "libx265") else {
+        return;
+    };
+    let control = WorkerControl::default();
+    let (sender, receiver) = mpsc::channel();
+    worker::start_queue(
+        queue(&env, 90.0, None),
+        control.clone(),
+        sender,
+        Arc::new(|| {}),
+    );
+    let mut last = FileStatus::Pending;
+    for event in receiver {
+        match event {
+            WorkerEvent::JobUpdated { status, .. } => last = status,
+            WorkerEvent::JobNote { text, .. } if text.contains("test 1") => control.stop_job(7),
+            _ => {}
+        }
+    }
+    assert_eq!(last, FileStatus::Cancelled);
+    assert!(control.wait_until_idle(Duration::from_secs(5)));
+    assert!(!env.directory.join("out.mkv").exists());
 }

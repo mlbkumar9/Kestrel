@@ -229,6 +229,18 @@ pub fn job_warnings(metadata: &MediaMetadata, settings: &JobSettings) -> Vec<Str
         {
             warnings.push(format!("Advanced options are not available for {name}"));
         }
+        if matches!(
+            encode.rate,
+            crate::transcode::RateControl::TargetVmaf { .. }
+        ) {
+            if !crate::target_quality::supports(&encode.encoder) {
+                warnings.push(format!("A VMAF target is not available for {name}"));
+            }
+            if metadata.video.as_ref().is_some_and(|video| video.hdr) && !encode.tone_map_to_sdr {
+                warnings
+                    .push("A VMAF target works on SDR video only; turn on tone mapping".to_owned());
+            }
+        }
         if encode.passes >= 2 {
             if !matches!(encode.rate, crate::transcode::RateControl::Bitrate(_)) {
                 warnings.push("Two-pass encoding only applies to average bitrate".to_owned());

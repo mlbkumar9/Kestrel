@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::target_quality::TargetControl;
+
 /// Shared switchboard of one queue. Clones control the same queue.
 #[derive(Clone, Default)]
 pub struct WorkerControl {
@@ -15,6 +17,8 @@ pub struct WorkerControl {
     cancelled: Arc<AtomicBool>,
     /// Running tool processes by job id (a queue runs several jobs at once).
     pub(super) children: Arc<Mutex<HashMap<u64, Child>>>,
+    /// Running VMAF searches by job id; each ends its own tool processes.
+    searches: Arc<Mutex<HashMap<u64, Arc<TargetControl>>>>,
     /// Queue threads that have not ended yet.
     active: Arc<AtomicUsize>,
 }
@@ -45,6 +49,11 @@ impl WorkerControl {
                 let _ = child.kill();
             }
         }
+        if let Ok(searches) = self.searches.lock() {
+            for search in searches.values() {
+                search.cancel();
+            }
+        }
     }
 
     /// Stops one job, running or waiting; the rest of the queue goes on.
@@ -56,6 +65,11 @@ impl WorkerControl {
             {
                 let _ = child.kill();
             }
+        }
+        if let Ok(searches) = self.searches.lock()
+            && let Some(search) = searches.get(&id)
+        {
+            search.cancel();
         }
     }
 
@@ -118,12 +132,43 @@ impl WorkerControl {
         Ok(())
     }
 
+    /// Lets a stop request reach the VMAF search of a job until the returned guard is dropped.
+    pub(super) fn begin_search(&self, job_id: u64) -> SearchGuard<'_> {
+        let search = Arc::new(TargetControl::default());
+        if let Ok(mut searches) = self.searches.lock() {
+            searches.insert(job_id, search.clone());
+        }
+        // A stop that came before the search was registered is seen here.
+        if self.stop_requested(job_id) {
+            search.cancel();
+        }
+        SearchGuard {
+            control: self,
+            job_id,
+            search,
+        }
+    }
+
     /// Removes and returns the process registered for `id`.
     pub(super) fn take_child(&self, id: u64) -> Option<Child> {
         self.children
             .lock()
             .ok()
             .and_then(|mut children| children.remove(&id))
+    }
+}
+
+pub(super) struct SearchGuard<'a> {
+    control: &'a WorkerControl,
+    job_id: u64,
+    pub search: Arc<TargetControl>,
+}
+
+impl Drop for SearchGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut searches) = self.control.searches.lock() {
+            searches.remove(&self.job_id);
+        }
     }
 }
 

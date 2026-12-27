@@ -88,6 +88,11 @@ pub enum WorkerEvent {
         job_id: u64,
         progress: JobProgress,
     },
+    /// What a running job is doing right now. Changes often, so it is shown and not logged.
+    JobNote {
+        job_id: u64,
+        text: String,
+    },
     /// The command line of one pass, sent before the first pass starts.
     Command {
         job_id: u64,

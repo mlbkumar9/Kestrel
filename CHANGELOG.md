@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Target VMAF. With an x265 or SVT-AV1 encoder, the Video tab can aim for a VMAF score instead of a CRF. Kestrel test-encodes samples of the source, picks a CRF that just reaches the score and encodes the file with it. A size limit stops a job that would come out too large. Activity shows every CRF that was tested and its score. For SDR video, or HDR tone-mapped to SDR.
 - Encode details. The Queue shows the output size, its share of the original and the time taken for each job, and the expected size while a job runs. Activity lists every job since the start and opens each one: size, space saved, time, average speed and frame rate, and source against output (bit rate, duration, video, audio, subtitles). Copy and Export include these details.
 - A failed job shows the reason in its Queue row
 - "Show details" in a Queue row's menu opens the job in Activity

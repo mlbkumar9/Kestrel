@@ -93,6 +93,11 @@ pub fn supports(encoder: &VideoEncoder) -> bool {
     CrfScale::of(encoder).is_some()
 }
 
+/// The CRF the search tries first, used where a job is encoded without a search.
+pub fn starting_crf(encoder: &VideoEncoder) -> Option<f64> {
+    CrfScale::of(encoder).map(|scale| scale.start)
+}
+
 /// The samples encoded at one CRF.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Probe {
@@ -107,6 +112,7 @@ pub struct Probe {
 /// Highest CRF that reached the target, with every probe in the order it ran.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetOutcome {
+    pub target: f64,
     pub best: Probe,
     pub probes: Vec<Probe>,
     /// VMAF model that scored the samples.
@@ -608,6 +614,7 @@ pub fn find_crf(
         }
     }
     Ok(TargetOutcome {
+        target: request.target,
         best,
         probes,
         model,

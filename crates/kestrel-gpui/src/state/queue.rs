@@ -354,6 +354,11 @@ impl QueueState {
                     job.progress = None;
                 }
             }
+            WorkerEvent::JobNote { job_id, text } => {
+                if let Some(job) = self.find_mut(*job_id) {
+                    job.note = Some(text.clone());
+                }
+            }
             WorkerEvent::Progress { job_id, progress } => {
                 if let Some(job) = self.find_mut(*job_id) {
                     job.percent = progress.percent.min(100);

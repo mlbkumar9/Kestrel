@@ -949,6 +949,11 @@ impl KestrelApp {
                         }
                     }
                 }
+                WorkerEvent::JobNote { job_id, text } => {
+                    if let Some(job) = self.queue.iter_mut().find(|job| job.id == job_id) {
+                        job.detail = Some(text);
+                    }
+                }
                 WorkerEvent::Progress { job_id, progress } => {
                     if let Some(job) = self.queue.iter_mut().find(|job| job.id == job_id) {
                         job.percent = progress.percent;

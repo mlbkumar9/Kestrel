@@ -106,7 +106,9 @@ impl ActivityLog {
                 detail,
                 ..
             } => self.record_status(*job_id, *status, detail.as_deref(), queue),
-            WorkerEvent::Progress { .. } | WorkerEvent::BatchFinished { .. } => {}
+            WorkerEvent::Progress { .. }
+            | WorkerEvent::JobNote { .. }
+            | WorkerEvent::BatchFinished { .. } => {}
         }
     }
 

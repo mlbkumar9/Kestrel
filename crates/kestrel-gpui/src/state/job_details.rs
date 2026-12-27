@@ -156,6 +156,19 @@ impl JobRecord {
             if let Some(engine) = report.engine {
                 facts.push(("Engine", engine.label().to_owned()));
             }
+            if let Some(target) = &report.target {
+                facts.push((
+                    "VMAF target",
+                    format!(
+                        "{}: CRF {} scored {:.1} on samples ({}, {} tests)",
+                        target.target,
+                        target.best.crf,
+                        target.best.vmaf,
+                        target.model,
+                        target.probes.len()
+                    ),
+                ));
+            }
             if report.passes > 1 {
                 facts.push(("Passes", report.passes.to_string()));
             }
@@ -295,6 +308,7 @@ mod tests {
             average_speed: Some(4.0),
             source: media("h264"),
             result: Some(media("hevc")),
+            target: None,
             warnings: Vec::new(),
             error: None,
         }
