@@ -35,6 +35,7 @@ Kestrel 4.3 can encode to a target VMAF, scores finished files, and shows the si
 - Activity shows local time on macOS and Linux
 - In small windows the Transcode tabs, quality controls and preset row fit, and the Start, Remux and Add to queue buttons stay in view while their panel scrolls
 - Long names, paths and settings in list boxes, the top bar and the Queue table end in an ellipsis instead of being cut off
+- A text box that is not being edited shows the start of a long text, such as a track title, instead of its end
 - Long paths in notifications wrap instead of running out of the window
 - A file name that contains a line break no longer crashes Kestrel when a list or text box shows it
 - The video encoder is no longer marked "(not available)" while Kestrel is still detecting encoders
