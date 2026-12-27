@@ -2,7 +2,6 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
@@ -235,24 +234,20 @@ fn run_queue(
     }
     let scheduler = Scheduler::new(&spec);
     let claims = OutputClaims::default();
-    let cancelled = AtomicBool::new(false);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(index) = scheduler.next(&control) {
-                    let stopped =
-                        job::run_job(&spec.jobs[index], &spec, &control, &events, &claims);
-                    // Stopping one job does not cancel the queue; the others go on.
-                    if stopped && control.is_cancelled() {
-                        cancelled.store(true, Ordering::SeqCst);
-                    }
+                    job::run_job(&spec.jobs[index], &spec, &control, &events, &claims);
                     scheduler.finish(index);
                 }
             });
         }
     });
     let not_started = scheduler.take_pending();
-    let cancelled = cancelled.load(Ordering::SeqCst) || !not_started.is_empty();
+    // The queue was stopped, also when its last file was already written. Stopping one job does
+    // not count.
+    let cancelled = control.is_cancelled();
     for index in not_started {
         let detail = Some("Not started".to_owned());
         events.update(spec.jobs[index].id, FileStatus::Cancelled, 0, detail);

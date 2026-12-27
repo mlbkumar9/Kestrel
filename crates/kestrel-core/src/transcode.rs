@@ -667,7 +667,7 @@ fn frame_rate_filter(
     })
 }
 
-fn fps_mode(encode: &VideoEncode) -> Option<&'static str> {
+pub(crate) fn fps_mode(encode: &VideoEncode) -> Option<&'static str> {
     match encode.frame_rate_mode {
         FrameRateMode::Auto => None,
         FrameRateMode::Cfr => Some("cfr"),

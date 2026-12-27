@@ -12,10 +12,11 @@ use crate::mkv::MediaMetadata;
 use crate::preview::{self, PreviewControl, PreviewError};
 use crate::subtitles::{absolute_path, prepare_text_subtitle};
 use crate::tools::Toolchain;
+use crate::transcode::audio::plan_audio;
 use crate::transcode::{
     AudioSettings, JobSettings, RateControl, Segment, SubtitleSettings, VideoEncode, VideoEncoder,
-    VideoSettings, build_ffmpeg_segment_arguments, is_text_subtitle, selected_burn_in_subtitle,
-    video_filter_chain_at,
+    VideoSettings, build_ffmpeg_segment_arguments, fps_mode, is_text_subtitle,
+    selected_burn_in_subtitle, video_filter_chain_at,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -206,6 +207,18 @@ pub enum TargetStage {
     Tested(Probe),
 }
 
+/// The setting in the encoder's advanced options that would replace the CRF being searched for.
+pub fn rate_override(advanced_options: &str) -> Option<&str> {
+    const RATE_KEYS: [&str; 9] = [
+        "crf", "qp", "rc", "bitrate", "tbr", "lossless", "cqp", "q", "pass",
+    ];
+    advanced_options
+        .trim()
+        .split(':')
+        .map(|pair| pair.split('=').next().unwrap_or_default())
+        .find(|key| RATE_KEYS.contains(&key.to_ascii_lowercase().as_str()))
+}
+
 /// Lets another thread stop a running search.
 #[derive(Debug, Default)]
 pub struct TargetControl {
@@ -234,7 +247,7 @@ pub struct TargetRequest {
     /// The job; its rate control is ignored.
     pub settings: JobSettings,
     pub target: f64,
-    /// Largest predicted video size in percent of the source file; `None` sets no limit.
+    /// Largest predicted size, audio included, in percent of the source file; `None` sets no limit.
     pub max_size_percent: Option<f64>,
 }
 
@@ -260,21 +273,25 @@ pub fn plan_samples(duration: f64) -> Vec<Segment> {
         .collect()
 }
 
-/// Looks for the highest CRF whose score is at least `target`. `probe` tests one CRF.
+/// Looks for the highest CRF whose score is at least `target`. `probe` tests one CRF; a result
+/// that does not `fit` the size limit is not accepted while a smaller one may still do.
 fn search(
     scale: CrfScale,
     target: f64,
+    fits: impl Fn(&Probe) -> bool,
     mut probe: impl FnMut(usize, f64) -> Result<Probe, TargetError>,
 ) -> Result<(Probe, Vec<Probe>), TargetError> {
     let mut probes: Vec<Probe> = Vec::new();
     let mut tested: BTreeMap<i32, Probe> = BTreeMap::new();
     let mut index = scale.index(scale.start);
+    // Doubles while only one side is known, so a curve flatter than expected is still crossed.
+    let mut stride = 1;
     for round in 1..=MAX_ROUNDS {
         let result = probe(round, scale.crf(index))?;
         probes.push(result);
         tested.insert(index, result);
         if result.vmaf >= target
-            && (result.vmaf - target <= TOLERANCE || index == scale.last_index())
+            && ((result.vmaf - target <= TOLERANCE && fits(&result)) || index == scale.last_index())
         {
             break;
         }
@@ -298,7 +315,9 @@ fn search(
             // One side is unknown: step past the estimate so the next probe likely brackets.
             (Some((low, above)), None) => {
                 let steps = (above.vmaf - target) / scale.slope / scale.step * 1.2;
-                (low + (steps.ceil() as i32).max(1)).min(scale.last_index())
+                let steps = (steps.ceil() as i32).max(stride);
+                stride = steps * 2;
+                (low + steps).min(scale.last_index())
             }
             (None, Some((0, _))) => match near_miss(&tested, target) {
                 Some(next) => next,
@@ -306,7 +325,9 @@ fn search(
             },
             (None, Some((high, below))) => {
                 let steps = (target - below.vmaf) / scale.slope / scale.step * 1.2;
-                (high - (steps.ceil() as i32).max(1)).max(0)
+                let steps = (steps.ceil() as i32).max(stride);
+                stride = steps * 2;
+                (high - steps).max(0)
             }
             (None, None) => unreachable!("every round sets one side"),
         };
@@ -392,6 +413,11 @@ fn sample_arguments(
     if !filters.is_empty() {
         arguments.extend(["-vf".into(), filters.join(",").into()]);
     }
+    if let VideoSettings::Encode(encode) = &settings.video
+        && let Some(mode) = fps_mode(encode)
+    {
+        arguments.extend(["-fps_mode".into(), mode.into()]);
+    }
     arguments.extend(
         [
             "-an",
@@ -472,6 +498,52 @@ fn sample_job(
     (metadata, settings)
 }
 
+/// Bytes the job's audio takes for the whole file, scaled up from the same parts of the source as
+/// the video samples.
+#[allow(clippy::too_many_arguments)]
+fn audio_bytes(
+    ffmpeg: &Path,
+    input: &Path,
+    scratch: &Path,
+    metadata: &MediaMetadata,
+    settings: &JobSettings,
+    encoders: &EncoderSet,
+    segments: &[Segment],
+    control: &TargetControl,
+) -> Result<u64, TargetError> {
+    let VideoSettings::Encode(encode) = &settings.video else {
+        return Ok(0);
+    };
+    if plan_audio(metadata, settings)?.is_empty() {
+        return Ok(0);
+    }
+    let (_, mut audio_job) = sample_job(metadata, encode, 0.0);
+    audio_job.audio = settings.audio.clone();
+    audio_job.container = settings.container;
+    let output = scratch.join("audio.mkv");
+    let mut bytes = 0;
+    let mut measured = 0.0;
+    for segment in segments {
+        let mut arguments = build_ffmpeg_segment_arguments(
+            input, &output, metadata, &audio_job, encoders, None, *segment,
+        )?;
+        arguments.insert(arguments.len() - 1, "-vn".into());
+        preview::encode(
+            ffmpeg,
+            &arguments,
+            segment.length_seconds,
+            &control.encode,
+            &mut |_| {},
+        )?;
+        bytes += std::fs::metadata(&output)
+            .map(|file| file.len())
+            .map_err(|error| format!("The audio sample is missing: {error}"))?;
+        measured += segment.length_seconds;
+    }
+    let whole = metadata.duration.unwrap_or(measured) / measured;
+    Ok((bytes as f64 * whole).round() as u64)
+}
+
 /// Finds the CRF for the job in `request`. Image subtitles burned into the picture are left out
 /// of the samples. Blocking: call from a worker thread.
 pub fn find_crf(
@@ -521,6 +593,12 @@ pub fn find_crf(
             encode.encoder.label()
         )
     })?;
+    if let Some(key) = rate_override(&encode.advanced_options) {
+        return Err(TargetError::Failed(format!(
+            "Remove \"{key}\" from the advanced options: it would replace the CRF that a VMAF \
+             target looks for"
+        )));
+    }
     if metadata.video.as_ref().is_some_and(|video| video.hdr) && !encode.tone_map_to_sdr {
         return Err(TargetError::Failed(
             "A VMAF target works on SDR video only; turn on tone mapping or choose a CRF"
@@ -542,6 +620,27 @@ pub fn find_crf(
     let segments = plan_samples(duration);
     let count = segments.len() as f64;
     let sampled: f64 = segments.iter().map(|segment| segment.length_seconds).sum();
+    // Only the size limit needs to know what the audio adds.
+    let audio = match request.max_size_percent {
+        Some(_) => audio_bytes(
+            &ffmpeg,
+            &input,
+            &scratch.0,
+            &metadata,
+            &settings,
+            &request.encoders,
+            &segments,
+            control,
+        )?,
+        None => 0,
+    };
+    let size_percent =
+        |probe: &Probe| (probe.predicted_bytes + audio) as f64 * 100.0 / source_bytes.max(1) as f64;
+    let fits = |probe: &Probe| {
+        request
+            .max_size_percent
+            .is_none_or(|limit| size_percent(probe) <= limit)
+    };
     let mut samples = Vec::with_capacity(segments.len());
     for (index, segment) in segments.into_iter().enumerate() {
         let path = scratch.0.join(format!("sample-{index}.mkv"));
@@ -569,7 +668,7 @@ pub fn find_crf(
     }
 
     let mut model = String::new();
-    let (best, probes) = search(scale, request.target, |round, crf| {
+    let (best, probes) = search(scale, request.target, fits, |round, crf| {
         let stage = TargetStage::Testing { round, crf };
         let (metadata, settings) = sample_job(&metadata, &encode, crf);
         let encoded = scratch.0.join("encoded.mkv");
@@ -648,7 +747,7 @@ pub fn find_crf(
     })?;
 
     if let Some(limit) = request.max_size_percent {
-        let percent = best.predicted_bytes as f64 * 100.0 / source_bytes.max(1) as f64;
+        let percent = size_percent(&best);
         if percent > limit {
             return Err(TargetError::TooLarge {
                 best,
@@ -668,6 +767,7 @@ pub fn find_crf(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transcode::FrameRateMode;
 
     fn probe(crf: f64, vmaf: f64) -> Probe {
         Probe {
@@ -683,9 +783,8 @@ mod tests {
         target: f64,
         score: impl Fn(f64) -> f64,
     ) -> Result<(Probe, Vec<Probe>), TargetError> {
-        search(CrfScale::of(&encoder).unwrap(), target, |_, crf| {
-            Ok(probe(crf, score(crf)))
-        })
+        let scale = CrfScale::of(&encoder).unwrap();
+        search(scale, target, |_| true, |_, crf| Ok(probe(crf, score(crf))))
     }
 
     #[test]
@@ -758,13 +857,83 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_curve_does_not_hide_a_reachable_target() {
+        let flat = |crf: f64| 99.4 - 0.025 * crf;
+        let (best, probes) = run(VideoEncoder::X265, 99.0, flat).unwrap();
+        assert!(best.vmaf >= 99.0, "{probes:?}");
+        let flat = |crf: f64| 95.5 - 0.02 * crf;
+        let (best, probes) = run(VideoEncoder::SvtAv1, 95.2, flat).unwrap();
+        assert!(best.vmaf >= 95.2, "{probes:?}");
+    }
+
+    #[test]
+    fn a_result_over_the_size_limit_does_not_end_the_search_early() {
+        // CRF 23 scores within the tolerance, but only 23.5 and up are small enough.
+        let scale = CrfScale::of(&VideoEncoder::X265).unwrap();
+        let score = |crf: f64| 95.2 - (crf - 23.0) * 0.2;
+        let (best, _) = search(
+            scale,
+            95.0,
+            |probe| probe.crf >= 23.5,
+            |_, crf| Ok(probe(crf, score(crf))),
+        )
+        .unwrap();
+        assert!(best.crf >= 23.5 && best.vmaf >= 95.0, "{best:?}");
+    }
+
+    #[test]
+    fn advanced_options_that_set_the_rate_are_found() {
+        assert_eq!(rate_override("aq-mode=3:CRF=18"), Some("CRF"));
+        assert_eq!(rate_override("rc=1:tbr=2000"), Some("rc"));
+        assert_eq!(rate_override("lossless"), Some("lossless"));
+        assert_eq!(rate_override("crf-max=30:qcomp=0.7:rc-lookahead=40"), None);
+        assert_eq!(rate_override(""), None);
+    }
+
+    #[test]
+    fn samples_get_the_frame_pacing_of_the_job() {
+        let arguments = |mode| {
+            let settings = JobSettings {
+                video: VideoSettings::Encode(VideoEncode {
+                    frame_rate_mode: mode,
+                    ..VideoEncode::default()
+                }),
+                ..JobSettings::default()
+            };
+            let segment = Segment {
+                start_seconds: 0.0,
+                length_seconds: 1.0,
+            };
+            let metadata = MediaMetadata::default();
+            sample_arguments(
+                Path::new("in.mkv"),
+                Path::new("out.mkv"),
+                &metadata,
+                &settings,
+                None,
+                segment,
+            )
+            .unwrap()
+        };
+        let cfr = arguments(FrameRateMode::Cfr);
+        assert!(cfr.windows(2).any(|pair| pair == ["-fps_mode", "cfr"]));
+        let auto = arguments(FrameRateMode::Auto);
+        assert!(!auto.iter().any(|argument| argument == "-fps_mode"));
+    }
+
+    #[test]
     fn a_step_in_the_scores_ends_the_search() {
         let mut rounds = 0;
         let scale = CrfScale::of(&VideoEncoder::X265).unwrap();
-        let (best, _) = search(scale, 95.0, |_, crf| {
-            rounds += 1;
-            Ok(probe(crf, if crf <= 20.5 { 99.0 } else { 60.0 }))
-        })
+        let (best, _) = search(
+            scale,
+            95.0,
+            |_| true,
+            |_, crf| {
+                rounds += 1;
+                Ok(probe(crf, if crf <= 20.5 { 99.0 } else { 60.0 }))
+            },
+        )
         .unwrap();
         assert!(best.vmaf >= 95.0);
         assert!(rounds <= MAX_ROUNDS);
@@ -773,7 +942,7 @@ mod tests {
     #[test]
     fn a_failed_probe_ends_the_search() {
         let scale = CrfScale::of(&VideoEncoder::X265).unwrap();
-        let result = search(scale, 95.0, |_, _| Err(TargetError::Cancelled));
+        let result = search(scale, 95.0, |_| true, |_, _| Err(TargetError::Cancelled));
         assert_eq!(result, Err(TargetError::Cancelled));
     }
 

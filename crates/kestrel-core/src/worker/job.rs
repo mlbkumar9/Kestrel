@@ -24,7 +24,7 @@ use super::{
 
 const STOPPED: &str = "Stopped by user";
 
-/// Runs one queue job and reports its events. Returns true when the whole queue was stopped.
+/// Runs one queue job and reports its events.
 ///
 /// A job that cannot start (unavailable encoder, output taken) only gets its final status. A
 /// job that started also gets a [`JobReport`], just before its final status.
@@ -34,10 +34,10 @@ pub(super) fn run_job(
     control: &WorkerControl,
     events: &Events,
     claims: &OutputClaims,
-) -> bool {
+) {
     if control.job_stopped(job.id) {
         events.update(job.id, FileStatus::Cancelled, 0, Some(STOPPED.to_owned()));
-        return false;
+        return;
     }
     let policy = execution_spec(spec, job);
     let mut job = job.clone();
@@ -49,11 +49,11 @@ pub(super) fn run_job(
         Ok(None) => {
             let detail = "Output already exists".to_owned();
             events.update(job.id, FileStatus::Skipped, 0, Some(detail));
-            return false;
+            return;
         }
         Err(error) => {
             events.update(job.id, FileStatus::Error, 0, Some(error));
-            return false;
+            return;
         }
     };
 
@@ -82,7 +82,6 @@ pub(super) fn run_job(
         report: Box::new(report),
     });
     events.update(job.id, status, percent, detail);
-    status == FileStatus::Cancelled && control.is_cancelled()
 }
 
 type ClaimedOutput<'a> = (PathBuf, Option<super::schedule::OutputClaim<'a>>);
@@ -294,7 +293,15 @@ fn score_output(
     };
     let hdr = job.metadata.video.as_ref().is_some_and(|video| video.hdr);
     let guard = control.begin_search(job.id);
-    let mut shown = None;
+    let note = |percent| {
+        events.send(WorkerEvent::JobNote {
+            job_id: job.id,
+            text: "Scoring the finished file".to_owned(),
+            percent,
+        });
+    };
+    note(0);
+    let mut shown = 0;
     let scored = if hdr && !encode.tone_map_to_sdr {
         Err("VMAF rates SDR video only".to_owned().into())
     } else if burns_image_subtitle(&job.metadata, &job.settings) {
@@ -304,7 +311,9 @@ fn score_output(
     } else if let Some(result) = &report.result {
         video_filter_chain_at(&job.input, &job.metadata, &job.settings, subtitle, 0.0)
             .map_err(MetricsError::Failed)
-            .and_then(|filters| {
+            .and_then(|mut filters| {
+                // The upload to a VAAPI device is for the encoder, not part of the picture.
+                filters.retain(|filter| !filter.ends_with(",hwupload"));
                 let subtitle = subtitle.map(|name| std::env::temp_dir().join(name));
                 let encode = EncodeScore {
                     source: &job.input,
@@ -320,13 +329,9 @@ fn score_output(
                     &mut |command| events.job_log(job.id, LogLevel::Info, command),
                     &mut |fraction| {
                         let percent = (fraction * 100.0) as u32;
-                        if shown != Some(percent) {
-                            shown = Some(percent);
-                            events.send(WorkerEvent::JobNote {
-                                job_id: job.id,
-                                text: "Scoring the finished file".to_owned(),
-                                percent,
-                            });
+                        if shown != percent {
+                            shown = percent;
+                            note(percent);
                         }
                     },
                 )

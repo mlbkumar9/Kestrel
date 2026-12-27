@@ -8,7 +8,7 @@ use kestrel_core::target_quality::{
 };
 use kestrel_core::tools::{self, Toolchain};
 use kestrel_core::transcode::{
-    Crop, JobSettings, RateControl, VideoEncode, VideoEncoder, VideoSettings,
+    AudioChoice, Crop, JobSettings, RateControl, VideoEncode, VideoEncoder, VideoSettings,
 };
 use kestrel_core::worker::{
     self, FileStatus, JobReport, JobSpec, QueueSpec, RemuxEngine, WorkerControl, WorkerEvent,
@@ -355,4 +355,48 @@ fn stopping_while_scoring_keeps_the_finished_file() {
     }
     assert_eq!((last, quality), (FileStatus::Success, Some(false)));
     assert!(env.directory.join("out.mkv").is_file());
+}
+
+#[test]
+fn stopping_the_queue_while_scoring_counts_as_a_stopped_queue() {
+    let Some(env) = env("score-queue-stop", "libx265") else {
+        return;
+    };
+    let control = WorkerControl::default();
+    let (sender, receiver) = mpsc::channel();
+    worker::start_queue(scored_queue(&env), control.clone(), sender, Arc::new(|| {}));
+    let mut last = FileStatus::Pending;
+    let mut stopped = None;
+    for event in receiver {
+        match event {
+            WorkerEvent::JobUpdated { status, .. } => last = status,
+            WorkerEvent::JobNote { text, .. } if text.starts_with("Scoring") => control.stop(),
+            WorkerEvent::BatchFinished { cancelled, .. } => stopped = Some(cancelled),
+            _ => {}
+        }
+    }
+    // The file is complete, but jobs added meanwhile must not start.
+    assert_eq!((last, stopped), (FileStatus::Success, Some(true)));
+}
+
+#[test]
+fn the_size_limit_counts_the_audio() {
+    let Some(env) = env("audio-limit", "libx265") else {
+        return;
+    };
+    let mut request = request(&env, fast(VideoEncoder::X265), 90.0);
+    request.settings.audio.codec = AudioChoice::Flac;
+    let source = fs::metadata(&request.input).expect("the source").len() as f64;
+    let mut run = |limit| {
+        request.max_size_percent = limit;
+        target_quality::find_crf(&request, &TargetControl::default(), &mut |_| {})
+    };
+    let video = run(None).unwrap().best.predicted_bytes as f64 * 100.0 / source;
+    // Room for the video and next to nothing else.
+    let error = run(Some(video + 0.1)).unwrap_err();
+    let TargetError::TooLarge { percent, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert!(percent > video + 0.1, "{percent} {video}");
+    assert!(run(Some(percent + 1.0)).is_ok());
 }

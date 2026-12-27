@@ -260,6 +260,13 @@ fn a_vmaf_target_maps_to_the_job_and_back() {
     assert!(back.video_summary().ends_with("VMAF 93"));
     // A half-typed value stays within what the search accepts.
     assert_eq!(form.vmaf_target_problem(false), None);
+    form.advanced = "aq-mode=3:crf=18".to_owned();
+    assert!(
+        form.vmaf_target_problem(false)
+            .unwrap()
+            .contains("advanced")
+    );
+    form.advanced.clear();
     form.target_vmaf = 9;
     assert_eq!(form.vmaf_target(), 50);
     assert!(form.vmaf_target_problem(false).unwrap().contains("use 50"));

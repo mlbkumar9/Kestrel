@@ -797,6 +797,8 @@ impl TranscodeForm {
             Some("Choose H.265 (x265) or AV1 (SVT) to encode to a VMAF target.")
         } else if hdr && self.hdr != 1 {
             Some("The source is HDR. Turn on tone mapping to use a VMAF target.")
+        } else if target_quality::rate_override(&self.advanced).is_some() {
+            Some("The advanced options set a rate or CRF. Remove it to use a VMAF target.")
         } else if self.target_vmaf != self.vmaf_target() {
             Some("The lowest target is 50, so the job will use 50.")
         } else {
