@@ -52,9 +52,14 @@ pub fn target_folder(chosen: &str, current: Option<&Path>) -> Option<PathBuf> {
     if !path.is_absolute() || chosen.contains(['"', '<', '>', '|', '?', '*']) {
         return None;
     }
+    // Part by part, so a trailing slash makes no difference.
     let same = |a: &Path, b: &Path| {
-        a.to_string_lossy()
-            .eq_ignore_ascii_case(&b.to_string_lossy())
+        let parts = |path: &Path| {
+            path.components()
+                .map(|part| part.as_os_str().to_ascii_lowercase())
+                .collect::<Vec<_>>()
+        };
+        parts(a) == parts(b)
     };
     let own = path
         .file_name()
@@ -75,11 +80,20 @@ pub enum Job {
     Remove,
 }
 
+/// The code of Windows Installer for a failed installation.
+pub const EXIT_FAILED: i32 = 1603;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
-    Done { restart: bool },
+    Done {
+        restart: bool,
+    },
     Cancelled,
-    Failed(String),
+    /// `code` is the exit code of Windows Installer, or 1603 when setup itself failed.
+    Failed {
+        reason: String,
+        code: i32,
+    },
 }
 
 /// Shared between the window and the thread that runs the job.
@@ -214,10 +228,12 @@ mod tests {
             at("My Kestrel").map(|mine: PathBuf| mine.join("Kestrel"))
         );
         let current = PathBuf::from(root).join("Tools");
-        assert_eq!(
-            target_folder(&format!("{root}tools"), Some(&current)),
-            at("tools")
-        );
+        for typed in ["tools", "Tools/"] {
+            assert_eq!(
+                target_folder(&format!("{root}{typed}"), Some(&current)),
+                at(typed)
+            );
+        }
         assert_eq!(target_folder("Apps", None), None);
         assert_eq!(folder("a\"b"), None);
     }

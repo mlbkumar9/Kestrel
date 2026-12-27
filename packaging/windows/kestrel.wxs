@@ -18,6 +18,8 @@
 
     <Icon Id="KestrelIcon" SourceFile="$(var.StageDir)\kestrel.ico" />
     <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- Repair in Control Panel would ask for the MSI, which setup unpacks to a temporary folder. The setup file repairs. -->
+    <Property Id="ARPNOREPAIR" Value="1" />
     <Property Id="ARPPRODUCTICON" Value="KestrelIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/mlbkumar9/Kestrel" />
     <Property Id="ARPHELPLINK" Value="https://github.com/mlbkumar9/Kestrel/issues" />

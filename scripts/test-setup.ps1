@@ -322,9 +322,19 @@ function Invoke-Setup([string[]]$Arguments) { (Start-Process -FilePath $Setup -A
 $env:KESTREL_SETUP_LOG = Join-Path $OutputDirectory 'quiet.log'
 Assert-That ((Invoke-Setup '/uninstall') -eq 0) '/uninstall'
 Assert-Removed $folder
+# An administrator can forbid installations. Setup passes on the exit code of Windows Installer.
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+if (-not (Test-Path -LiteralPath $policy)) { New-Item -Path $policy -Force | Out-Null }
+Set-ItemProperty -LiteralPath $policy -Name 'DisableMSI' -Value 2 -Type DWord
+$code = Invoke-Setup '/quiet'
+Remove-ItemProperty -LiteralPath $policy -Name 'DisableMSI'
+Assert-That ($code -eq 1625) "/quiet returns 1625 when a policy forbids it (found $code)"
+Assert-That (@(Get-KestrelEntry).Count -eq 0) 'nothing was installed'
 Assert-That ((Invoke-Setup '/quiet', '/desktop') -eq 0) '/quiet /desktop'
 Assert-Installed $programFolder
 Assert-That ((Test-Path -LiteralPath $startMenu) -and (Test-Path -LiteralPath $desktop)) 'both shortcuts are there'
+$key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$(@(Get-KestrelEntry)[0].ProductCode)"
+Assert-That ((Get-ItemProperty -LiteralPath $key).NoRepair -eq 1) 'Control Panel does not offer a repair that needs the MSI'
 Assert-That ((Invoke-Setup '/quiet') -eq 0) '/quiet again changes nothing'
 Assert-That ((Invoke-Setup '/nonsense') -eq 87) 'an unknown option is refused'
 Assert-That ((Invoke-Setup '/uninstall') -eq 0) '/uninstall'

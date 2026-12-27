@@ -22,7 +22,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 
-use crate::engine::{Installed, Job, Outcome, Progress, Situation, situation, target_folder};
+use crate::engine::{
+    EXIT_FAILED, Installed, Job, Outcome, Progress, Situation, situation, target_folder,
+};
 use crate::package::Package;
 
 /// UpgradeCodes of Kestrel and of version 2, and the component of Kestrel.exe, from
@@ -35,7 +37,6 @@ const EXE_COMPONENT: &str = "{5A0A83FB-0598-4B63-ABEF-7B399D4442F8}";
 
 const IDCANCEL: i32 = 2;
 const EXIT_BAD_ARGUMENT: i32 = 87;
-const EXIT_FAILED: i32 = 1603;
 const EXIT_NEWER_INSTALLED: i32 = 1638;
 
 fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -321,7 +322,10 @@ pub fn run(package: &Package, job: &Job, progress: &Progress) -> Outcome {
     let (directory, msi) = match unpacked {
         Ok(unpacked) => unpacked,
         Err(error) => {
-            return Outcome::Failed(format!("Setup could not unpack its files: {error}."));
+            return Outcome::Failed {
+                reason: format!("Setup could not unpack its files: {error}."),
+                code: EXIT_FAILED,
+            };
         }
     };
     // Nobody may change the file between the administrator question and the install.
@@ -392,13 +396,17 @@ pub fn run(package: &Package, job: &Job, progress: &Progress) -> Outcome {
         }
         ERROR_INSTALL_USEREXIT => Outcome::Cancelled,
         _ if progress.cancelled() => Outcome::Cancelled,
-        ERROR_INSTALL_ALREADY_RUNNING => Outcome::Failed(
-            "Windows is installing another program. Wait until it has finished, then run this setup again.".into(),
-        ),
-        code => Outcome::Failed(match watcher.error {
-            Some(error) => format!("{error} (error {code})"),
-            None => format!("Windows Installer stopped with error {code}."),
-        }),
+        ERROR_INSTALL_ALREADY_RUNNING => Outcome::Failed {
+            reason: "Windows is installing another program. Wait until it has finished, then run this setup again.".into(),
+            code: code as i32,
+        },
+        code => Outcome::Failed {
+            reason: match watcher.error {
+                Some(error) => format!("{error} (error {code})"),
+                None => format!("Windows Installer stopped with error {code}."),
+            },
+            code: code as i32,
+        },
     }
 }
 
@@ -462,6 +470,6 @@ pub fn run_silent(
         Outcome::Done { restart: false } => 0,
         Outcome::Done { restart: true } => ERROR_SUCCESS_REBOOT_REQUIRED as i32,
         Outcome::Cancelled => ERROR_INSTALL_USEREXIT as i32,
-        Outcome::Failed(_) => EXIT_FAILED,
+        Outcome::Failed { code, .. } => code,
     })
 }

@@ -287,7 +287,10 @@ impl Setup {
                 let outcome = match receiver.try_recv() {
                     Ok(outcome) => Some(outcome),
                     Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                    Err(_) => Some(Outcome::Failed("Setup stopped unexpectedly.".into())),
+                    Err(_) => Some(Outcome::Failed {
+                        reason: "Setup stopped unexpectedly.".into(),
+                        code: engine::EXIT_FAILED,
+                    }),
                 };
                 let ended = outcome.is_some();
                 let updated = this.update(cx, |this, cx| {
@@ -316,7 +319,7 @@ impl Setup {
                 self.note = Some("Stopped. Nothing on this computer was changed.");
                 back
             }
-            Outcome::Failed(reason) => Page::Stopped(
+            Outcome::Failed { reason, .. } => Page::Stopped(
                 match self.job {
                     Job::Install { .. } if self.updating() => "Kestrel was not updated",
                     Job::Install { .. } => "Kestrel was not installed",
