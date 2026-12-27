@@ -414,7 +414,9 @@ fn event_messages(events: &[WorkerEvent]) -> String {
     events
         .iter()
         .filter_map(|event| match event {
-            WorkerEvent::Log(message) => Some(message.clone()),
+            WorkerEvent::Log(message) | WorkerEvent::JobLog { text: message, .. } => {
+                Some(message.clone())
+            }
             WorkerEvent::JobUpdated {
                 detail: Some(message),
                 ..
@@ -548,7 +550,9 @@ mod parity {
         Err(events
             .iter()
             .filter_map(|event| match event {
-                WorkerEvent::Log(message) => Some(message.clone()),
+                WorkerEvent::Log(message) | WorkerEvent::JobLog { text: message, .. } => {
+                    Some(message.clone())
+                }
                 WorkerEvent::JobUpdated {
                     detail: Some(message),
                     ..

@@ -108,7 +108,7 @@ fn log_text(events: &[WorkerEvent]) -> String {
     events
         .iter()
         .filter_map(|event| match event {
-            WorkerEvent::Log(text) => Some(text.clone()),
+            WorkerEvent::Log(text) | WorkerEvent::JobLog { text, .. } => Some(text.clone()),
             WorkerEvent::JobUpdated {
                 detail: Some(text), ..
             } => Some(text.clone()),

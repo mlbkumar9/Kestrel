@@ -777,12 +777,13 @@ impl Kestrel {
                                     })),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(t.faint)
-                            .child("Folder inputs mirror their subfolders."),
-                    ),
+                    .child(div().text_size(px(12.0)).text_color(t.faint).child(
+                        if self.remux.destination.trim().is_empty() {
+                            "Files go to a \"converted\" folder next to each source."
+                        } else {
+                            "Files added with a folder keep their subfolders."
+                        },
+                    )),
             )
             .child(field(
                 "If the output exists",

@@ -1,11 +1,14 @@
 //! Queue jobs and the reducers that fold worker events into them.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use kestrel_core::mkv::MediaMetadata;
 use kestrel_core::transcode::JobSettings;
-use kestrel_core::worker::{FileStatus, WorkerEvent};
+use kestrel_core::worker::{
+    FileStatus, JobExecution, JobProgress, JobReport, JobSpec, WorkerEvent,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JobKind {
@@ -58,9 +61,50 @@ pub struct QueueJob {
     pub kind: JobKind,
     pub settings: JobSettings,
     pub metadata: MediaMetadata,
+    /// Size of the source, read when the job was queued.
+    pub source_bytes: Option<u64>,
     pub summary: String,
+    /// Engine, existing-file policy and dry run as they were when the job was queued.
+    pub execution: JobExecution,
     pub status: JobStatus,
     pub percent: u32,
+    /// What the job is doing before it encodes, such as detecting the crop.
+    pub note: Option<String>,
+    /// Latest reading while the job runs.
+    pub progress: Option<JobProgress>,
+    /// What the job did, once it has ended.
+    pub report: Option<Box<JobReport>>,
+}
+
+impl QueueJob {
+    pub fn spec(&self) -> JobSpec {
+        JobSpec {
+            execution: Some(self.execution.clone()),
+            id: self.id,
+            input: self.input.clone(),
+            output: self.output.clone(),
+            metadata: self.metadata.clone(),
+            settings: self.settings.clone(),
+        }
+    }
+
+    /// The file the job wrote, or is meant to write.
+    pub fn output_path(&self) -> &PathBuf {
+        self.report
+            .as_ref()
+            .map_or(&self.output, |report| &report.output)
+    }
+}
+
+/// Everything a new job is made of.
+pub struct NewJob {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    pub kind: JobKind,
+    pub settings: JobSettings,
+    pub metadata: MediaMetadata,
+    pub summary: String,
+    pub execution: JobExecution,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -85,40 +129,36 @@ pub struct QueueState {
     next_id: u64,
     pub running: bool,
     pub paused: bool,
-    /// Combined stats of the running jobs: total fps and speed, the latest finish time.
-    pub live: LiveStats,
-    /// Latest stats of each running job, which `live` adds up while jobs run in parallel.
-    live_jobs: std::collections::BTreeMap<u64, LiveStats>,
+    /// Jobs of the current run, or of the last one while nothing runs.
+    run: BTreeSet<u64>,
     pub started: Option<Instant>,
     pub when_done: usize,
 }
 
 impl QueueState {
-    pub fn add(
-        &mut self,
-        input: PathBuf,
-        output: PathBuf,
-        kind: JobKind,
-        settings: JobSettings,
-        metadata: MediaMetadata,
-        summary: String,
-    ) -> u64 {
+    pub fn add(&mut self, job: NewJob) -> u64 {
         self.next_id += 1;
-        let name = input
+        let name = job
+            .input
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         self.jobs.push(QueueJob {
             id: self.next_id,
             name,
-            input,
-            output,
-            kind,
-            settings,
-            metadata,
-            summary,
+            source_bytes: std::fs::metadata(&job.input).ok().map(|file| file.len()),
+            input: job.input,
+            output: job.output,
+            kind: job.kind,
+            settings: job.settings,
+            metadata: job.metadata,
+            summary: job.summary,
+            execution: job.execution,
             status: JobStatus::Queued,
             percent: 0,
+            note: None,
+            progress: None,
+            report: None,
         });
         self.next_id
     }
@@ -140,8 +180,8 @@ impl QueueState {
 
     /// Fails the waiting jobs that re-encode video, with `reason`. Used when encoder detection
     /// failed, so the user sees why instead of a misleading "encoder unavailable". Jobs that
-    /// copy the video do not need an encoder and stay queued. Returns the failed jobs' names.
-    pub fn fail_jobs_needing_encoder(&mut self, reason: &str) -> Vec<String> {
+    /// copy the video do not need an encoder and stay queued. Returns the failed jobs' ids.
+    pub fn fail_jobs_needing_encoder(&mut self, reason: &str) -> Vec<u64> {
         let mut failed = Vec::new();
         for job in &mut self.jobs {
             if job.status == JobStatus::Queued
@@ -151,7 +191,7 @@ impl QueueState {
                 )
             {
                 job.status = JobStatus::Failed(reason.to_owned());
-                failed.push(job.name.clone());
+                failed.push(job.id);
             }
         }
         failed
@@ -163,18 +203,29 @@ impl QueueState {
             .find(|job| job.status == JobStatus::Encoding)
     }
 
-    /// Position of the running job among the jobs of this run, as `(index, total)`.
+    /// Jobs of the current run that were not cancelled.
+    fn run_jobs(&self) -> impl Iterator<Item = &QueueJob> {
+        self.jobs
+            .iter()
+            .filter(|job| self.run.contains(&job.id) && job.status != JobStatus::Cancelled)
+    }
+
+    /// Position of the running job among the jobs of this run, as `(index, total)`. Jobs added
+    /// meanwhile count too, as they run next.
     pub fn position(&self) -> Option<(usize, usize)> {
         let current = self
-            .jobs
-            .iter()
+            .run_jobs()
             .position(|job| job.status == JobStatus::Encoding)?;
-        let total = self
+        let added = self
             .jobs
             .iter()
-            .filter(|job| job.status != JobStatus::Cancelled)
+            .filter(|job| job.status == JobStatus::Queued && !self.run.contains(&job.id))
             .count();
-        Some((current + 1, total))
+        Some((current + 1, self.run_jobs().count() + added))
+    }
+
+    pub fn find(&self, id: u64) -> Option<&QueueJob> {
+        self.jobs.iter().find(|job| job.id == id)
     }
 
     pub fn find_mut(&mut self, id: u64) -> Option<&mut QueueJob> {
@@ -186,15 +237,23 @@ impl QueueState {
             .retain(|job| job.id != id || job.status == JobStatus::Encoding);
     }
 
+    /// Queues a failed, cancelled or skipped job again. It gets a new id, so nothing meant for
+    /// the earlier attempt (a stop request, a late event) reaches the new one.
     pub fn retry(&mut self, id: u64) {
+        let next = self.next_id + 1;
         if let Some(job) = self.find_mut(id)
             && matches!(
                 job.status,
                 JobStatus::Failed(_) | JobStatus::Cancelled | JobStatus::Skipped
             )
         {
+            job.id = next;
             job.status = JobStatus::Queued;
             job.percent = 0;
+            job.note = None;
+            job.progress = None;
+            job.report = None;
+            self.next_id = next;
         }
     }
 
@@ -202,48 +261,61 @@ impl QueueState {
         self.jobs.retain(|job| job.status.is_active());
     }
 
-    pub fn begin_run(&mut self) {
+    /// Marks the queue as running `jobs`. `continuing` keeps the clock and the job count of the
+    /// run before it: the jobs were added while that one was going.
+    pub fn begin_run(&mut self, jobs: impl IntoIterator<Item = u64>, continuing: bool) {
+        if !continuing || self.started.is_none() {
+            self.run.clear();
+            self.started = Some(Instant::now());
+        }
+        self.run.extend(jobs);
         self.running = true;
         self.paused = false;
-        self.started = Some(Instant::now());
-        self.live = LiveStats::default();
-        self.live_jobs.clear();
     }
 
-    /// Adds up the running jobs' stats: throughput sums, the ETA is the slowest job's.
-    fn recompute_live(&mut self) {
-        let sum = |pick: fn(&LiveStats) -> Option<f64>| {
-            let values: Vec<f64> = self.live_jobs.values().filter_map(pick).collect();
+    /// Combined stats of the running jobs: throughput adds up, the time left is the longest.
+    pub fn live(&self) -> LiveStats {
+        let readings: Vec<&JobProgress> = self
+            .jobs
+            .iter()
+            .filter(|job| job.status == JobStatus::Encoding)
+            .filter_map(|job| job.progress.as_ref())
+            .collect();
+        let sum = |pick: fn(&JobProgress) -> Option<f64>| {
+            let values: Vec<f64> = readings.iter().copied().filter_map(pick).collect();
             (!values.is_empty()).then(|| values.iter().sum())
         };
-        let eta = self
-            .live_jobs
-            .values()
-            .filter_map(|stats| stats.eta_seconds)
-            .fold(None, |latest: Option<f64>, eta| {
-                Some(latest.map_or(eta, |latest| latest.max(eta)))
-            });
-        self.live = LiveStats {
-            fps: sum(|stats| stats.fps),
-            speed: sum(|stats| stats.speed),
-            eta_seconds: eta,
-        };
+        LiveStats {
+            fps: sum(|reading| reading.fps),
+            speed: sum(|reading| reading.speed),
+            eta_seconds: readings
+                .iter()
+                .filter_map(|reading| reading.eta_seconds)
+                .reduce(f64::max),
+        }
     }
 
-    /// Finished and failed jobs, for the top bar's status pill.
+    /// Finished and failed jobs of the last run, for the top bar's status pill.
     pub fn summary(&self) -> QueueSummary {
         QueueSummary {
             done: self
-                .jobs
-                .iter()
+                .run_jobs()
                 .filter(|job| job.status == JobStatus::Done)
                 .count(),
             failed: self
-                .jobs
-                .iter()
+                .run_jobs()
                 .filter(|job| matches!(job.status, JobStatus::Failed(_)))
                 .count(),
         }
+    }
+
+    /// The newest file the last run wrote.
+    pub fn last_output(&self) -> Option<PathBuf> {
+        self.run_jobs()
+            .filter(|job| job.status == JobStatus::Done)
+            .map(|job| job.output_path().clone())
+            .filter(|path| path.exists())
+            .last()
     }
 
     pub fn elapsed_seconds(&self) -> f64 {
@@ -251,8 +323,8 @@ impl QueueState {
             .map_or(0.0, |started| started.elapsed().as_secs_f64())
     }
 
-    /// Folds one worker event into the queue. Returns log text for events that carry any.
-    pub fn apply(&mut self, event: &WorkerEvent) -> Option<String> {
+    /// Folds one worker event into the queue. Events of jobs the user removed are ignored.
+    pub fn apply(&mut self, event: &WorkerEvent) {
         match event {
             WorkerEvent::JobUpdated {
                 job_id,
@@ -260,70 +332,95 @@ impl QueueState {
                 percent,
                 detail,
             } => {
-                let detail = detail.clone();
-                if *status != FileStatus::Processing && self.live_jobs.remove(job_id).is_some() {
-                    self.recompute_live();
-                }
-                if let Some(job) = self.find_mut(*job_id) {
-                    job.percent = (*percent).min(100);
-                    job.status = match status {
-                        FileStatus::Pending => JobStatus::Queued,
-                        FileStatus::Processing => JobStatus::Encoding,
-                        FileStatus::Success => {
-                            job.percent = 100;
-                            JobStatus::Done
-                        }
-                        FileStatus::Skipped => JobStatus::Skipped,
-                        FileStatus::Error => {
-                            JobStatus::Failed(detail.clone().unwrap_or_else(|| "Failed".into()))
-                        }
-                        FileStatus::Cancelled => JobStatus::Cancelled,
-                    };
-                    let name = job.name.clone();
-                    if matches!(status, FileStatus::Error | FileStatus::Skipped) {
-                        return detail.map(|text| format!("{name}: {text}"));
+                let Some(job) = self.find_mut(*job_id) else {
+                    return;
+                };
+                job.percent = (*percent).min(100);
+                job.status = match status {
+                    FileStatus::Pending => JobStatus::Queued,
+                    FileStatus::Processing => JobStatus::Encoding,
+                    FileStatus::Success => JobStatus::Done,
+                    FileStatus::Skipped => JobStatus::Skipped,
+                    FileStatus::Error => {
+                        JobStatus::Failed(detail.clone().unwrap_or_else(|| "Failed".into()))
                     }
+                    FileStatus::Cancelled => JobStatus::Cancelled,
+                };
+                if *status == FileStatus::Processing {
+                    job.note.clone_from(detail);
+                } else {
+                    job.note = None;
+                    job.progress = None;
                 }
-                None
             }
-            WorkerEvent::Progress {
-                job_id,
-                percent,
-                fps,
-                speed,
-                eta_seconds,
-            } => {
+            WorkerEvent::Progress { job_id, progress } => {
                 if let Some(job) = self.find_mut(*job_id) {
-                    job.percent = (*percent).min(100);
+                    job.percent = progress.percent.min(100);
                     job.status = JobStatus::Encoding;
+                    job.note = None;
+                    job.progress = Some(*progress);
                 }
-                self.live_jobs.insert(
-                    *job_id,
-                    LiveStats {
-                        fps: *fps,
-                        speed: *speed,
-                        eta_seconds: *eta_seconds,
-                    },
-                );
-                self.recompute_live();
-                None
             }
-            WorkerEvent::Log(text) => Some(text.clone()),
-            WorkerEvent::BatchFinished { cancelled, .. } => {
-                self.running = false;
-                self.paused = false;
-                self.live = LiveStats::default();
-                self.live_jobs.clear();
-                if *cancelled {
-                    for job in &mut self.jobs {
-                        if job.status.is_active() {
-                            job.status = JobStatus::Cancelled;
-                        }
-                    }
+            WorkerEvent::JobFinished { job_id, report } => {
+                if let Some(job) = self.find_mut(*job_id) {
+                    job.report = Some(report.clone());
                 }
-                None
             }
-            _ => None,
+            WorkerEvent::BatchFinished { cancelled, .. } => self.end_run(*cancelled),
+            _ => {}
+        }
+    }
+
+    fn end_run(&mut self, cancelled: bool) {
+        self.running = false;
+        self.paused = false;
+        if cancelled {
+            // Jobs added while the queue ran were not part of what was stopped; they stay.
+            for job in &mut self.jobs {
+                if job.status.is_active() && self.run.contains(&job.id) {
+                    job.status = JobStatus::Cancelled;
+                    job.progress = None;
+                }
+            }
+        }
+    }
+
+    /// The worker ended without saying so: nothing will report on its jobs any more. Returns
+    /// the jobs that were running.
+    pub fn abandon_run(&mut self, reason: &str) -> Vec<u64> {
+        self.end_run(false);
+        let mut lost = Vec::new();
+        for job in &mut self.jobs {
+            if job.status == JobStatus::Encoding {
+                job.status = JobStatus::Failed(reason.to_owned());
+                job.progress = None;
+                lost.push(job.id);
+            }
+        }
+        lost
+    }
+}
+
+#[cfg(test)]
+pub mod fixtures {
+    use super::*;
+    use kestrel_core::inputs::{ExistingPolicy, OutputTarget};
+    use kestrel_core::worker::RemuxEngine;
+
+    pub fn job(input: &str, output: &str) -> NewJob {
+        NewJob {
+            input: input.into(),
+            output: output.into(),
+            kind: JobKind::Transcode,
+            settings: JobSettings::default(),
+            metadata: MediaMetadata::default(),
+            summary: "x265".to_owned(),
+            execution: JobExecution {
+                remux_engine: RemuxEngine::Ffmpeg,
+                existing: ExistingPolicy::Rename,
+                dry_run: false,
+                output_target: OutputTarget::File(output.into()),
+            },
         }
     }
 }
@@ -335,14 +432,10 @@ mod tests {
     fn queue_with_jobs(count: usize) -> QueueState {
         let mut queue = QueueState::default();
         for index in 0..count {
-            queue.add(
-                PathBuf::from(format!("in{index}.mkv")),
-                PathBuf::from(format!("out{index}.mkv")),
-                JobKind::Transcode,
-                JobSettings::default(),
-                MediaMetadata::default(),
-                "x265".to_owned(),
-            );
+            queue.add(fixtures::job(
+                &format!("in{index}.mkv"),
+                &format!("out{index}.mkv"),
+            ));
         }
         queue
     }
@@ -354,7 +447,7 @@ mod tests {
         queue.jobs[0].settings.video = VideoSettings::Encode(VideoEncode::default());
         let reason = "Encoder detection failed: timed out after 15 s";
         let failed = queue.fail_jobs_needing_encoder(reason);
-        assert_eq!(failed, vec!["in0.mkv".to_owned()]);
+        assert_eq!(failed, vec![1]);
         assert_eq!(queue.jobs[0].status, JobStatus::Failed(reason.to_owned()));
         assert_eq!(queue.jobs[1].status, JobStatus::Queued);
         assert_eq!(queue.queued().len(), 1);
@@ -380,64 +473,116 @@ mod tests {
         assert_eq!(queue.jobs[1].status, JobStatus::Failed("boom".to_owned()));
     }
 
+    fn progress(job_id: u64, fps: f64, eta: f64) -> WorkerEvent {
+        WorkerEvent::Progress {
+            job_id,
+            progress: JobProgress {
+                percent: 10,
+                fps: Some(fps),
+                speed: Some(1.0),
+                eta_seconds: Some(eta),
+                ..JobProgress::default()
+            },
+        }
+    }
+
+    fn update(job_id: u64, status: FileStatus) -> WorkerEvent {
+        WorkerEvent::JobUpdated {
+            job_id,
+            status,
+            percent: 0,
+            detail: None,
+        }
+    }
+
     #[test]
     fn progress_updates_the_running_job_and_live_stats() {
         let mut queue = queue_with_jobs(2);
-        queue.apply(&WorkerEvent::Progress {
-            job_id: 2,
-            percent: 58,
-            fps: Some(71.4),
-            speed: Some(1.9),
-            eta_seconds: Some(862.0),
-        });
+        queue.begin_run([1, 2], false);
+        queue.apply(&progress(2, 71.4, 862.0));
         assert_eq!(queue.current().map(|job| job.id), Some(2));
-        assert_eq!(queue.jobs[1].percent, 58);
-        assert_eq!(queue.live.fps, Some(71.4));
+        assert_eq!(queue.jobs[1].percent, 10);
+        assert_eq!(queue.live().fps, Some(71.4));
         assert_eq!(queue.position(), Some((2, 2)));
     }
 
     #[test]
     fn parallel_jobs_add_up_their_live_stats() {
         let mut queue = queue_with_jobs(3);
-        let progress = |job_id, fps, eta| WorkerEvent::Progress {
-            job_id,
-            percent: 10,
-            fps: Some(fps),
-            speed: Some(1.0),
-            eta_seconds: Some(eta),
-        };
         queue.apply(&progress(1, 30.0, 100.0));
         queue.apply(&progress(2, 20.0, 400.0));
-        assert_eq!(queue.live.fps, Some(50.0));
-        assert_eq!(queue.live.speed, Some(2.0));
-        assert_eq!(queue.live.eta_seconds, Some(400.0));
+        let live = queue.live();
+        assert_eq!((live.fps, live.speed), (Some(50.0), Some(2.0)));
+        assert_eq!(live.eta_seconds, Some(400.0));
         // A finished job leaves the totals.
-        queue.apply(&WorkerEvent::JobUpdated {
-            job_id: 2,
-            status: FileStatus::Success,
-            percent: 100,
-            detail: None,
-        });
-        assert_eq!(queue.live.fps, Some(30.0));
-        assert_eq!(queue.live.eta_seconds, Some(100.0));
-        assert_eq!(queue.jobs[0].percent, 10);
+        queue.apply(&update(2, FileStatus::Success));
+        let live = queue.live();
+        assert_eq!((live.fps, live.eta_seconds), (Some(30.0), Some(100.0)));
         assert_eq!(queue.jobs[1].status, JobStatus::Done);
     }
 
     #[test]
-    fn cancelled_batch_cancels_waiting_jobs_and_retry_requeues() {
+    fn a_cancelled_run_leaves_jobs_added_meanwhile_and_retry_gets_a_new_id() {
         let mut queue = queue_with_jobs(2);
-        queue.begin_run();
+        queue.begin_run([1, 2], false);
+        queue.add(fixtures::job("late.mkv", "late-out.mkv"));
         queue.apply(&WorkerEvent::BatchFinished {
             cancelled: true,
             elapsed_seconds: 1.0,
         });
         assert!(!queue.running);
-        assert_eq!(queue.jobs[0].status, JobStatus::Cancelled);
+        let statuses: Vec<_> = queue.jobs.iter().map(|job| job.status.clone()).collect();
+        assert_eq!(
+            statuses,
+            [
+                JobStatus::Cancelled,
+                JobStatus::Cancelled,
+                JobStatus::Queued
+            ]
+        );
         queue.retry(1);
+        assert_eq!((queue.jobs[0].id, queue.jobs[0].percent), (4, 0));
+        assert_eq!(queue.jobs[0].status, JobStatus::Queued);
+        // A late event of the first attempt no longer reaches the job.
+        queue.apply(&update(1, FileStatus::Cancelled));
         assert_eq!(queue.jobs[0].status, JobStatus::Queued);
         queue.remove(2);
-        assert_eq!(queue.jobs.len(), 1);
+        assert_eq!(queue.jobs.len(), 2);
+    }
+
+    #[test]
+    fn position_and_summary_cover_only_the_current_run() {
+        let mut queue = queue_with_jobs(1);
+        queue.begin_run([1], false);
+        queue.apply(&update(1, FileStatus::Success));
+        queue.apply(&WorkerEvent::BatchFinished {
+            cancelled: false,
+            elapsed_seconds: 1.0,
+        });
+        queue.add(fixtures::job("b.mkv", "b-out.mkv"));
+        queue.begin_run([2], false);
+        queue.apply(&progress(2, 1.0, 1.0));
+        assert_eq!(queue.position(), Some((1, 1)));
+        assert_eq!(queue.summary().done, 0);
+        // A job added while it runs is counted, and joins the same run when it starts.
+        queue.add(fixtures::job("c.mkv", "c-out.mkv"));
+        assert_eq!(queue.position(), Some((1, 2)));
+        queue.apply(&update(2, FileStatus::Success));
+        queue.begin_run([3], true);
+        queue.apply(&progress(3, 1.0, 1.0));
+        assert_eq!(queue.position(), Some((2, 2)));
+        assert_eq!(queue.summary().done, 1);
+    }
+
+    #[test]
+    fn a_lost_worker_fails_the_jobs_it_was_running() {
+        let mut queue = queue_with_jobs(2);
+        queue.begin_run([1, 2], false);
+        queue.apply(&progress(1, 1.0, 1.0));
+        assert_eq!(queue.abandon_run("gone"), vec![1]);
+        assert_eq!(queue.jobs[0].status, JobStatus::Failed("gone".to_owned()));
+        assert_eq!(queue.jobs[1].status, JobStatus::Queued);
+        assert!(!queue.running);
     }
 
     #[test]

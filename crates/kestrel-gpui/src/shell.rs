@@ -10,7 +10,7 @@ use kestrel_core::transcode::{HwVendor, VideoEncoder};
 use crate::app::{Kestrel, Pick};
 use crate::state::Page;
 use crate::state::format::{format_clock, tool_version};
-use crate::theme::{PRESET_DOTS, RADIUS_CARD, hex};
+use crate::theme::{PRESET_DOTS, hex};
 use crate::widgets::overlay::tooltip;
 use crate::widgets::{BtnKind, TagKind, button, card, dot, icon, kbd, label, tag};
 
@@ -198,6 +198,7 @@ impl Kestrel {
                         .as_deref()
                         .map_or_else(|| "found".to_owned(), tool_version),
                 ),
+                None if self.detecting_tools => (t.faint, "detecting".to_owned()),
                 None => (t.bad, "missing".to_owned()),
             };
             div()
@@ -369,7 +370,9 @@ impl Kestrel {
             (
                 min.on_click(cx.listener(|_, _, window, _| window.minimize_window())),
                 max.on_click(cx.listener(|_, _, window, _| window.zoom_window())),
-                close.on_click(cx.listener(|_, _, window, _| window.remove_window())),
+                close.on_click(cx.listener(|this, _, window, cx| {
+                    this.request_close(window, cx);
+                })),
             )
         };
         div()
@@ -458,7 +461,7 @@ impl Kestrel {
                 "Paused".to_owned()
             } else {
                 self.queue
-                    .live
+                    .live()
                     .eta_seconds
                     .map_or_else(String::new, |eta| format!("ETA {}", format_clock(eta)))
             };
@@ -807,10 +810,10 @@ impl Kestrel {
                     .child(format!("Encoding{position} - {}%", job.percent))
                     .into_any_element(),
             );
-            if let Some(fps) = self.queue.live.fps {
+            if let Some(fps) = self.queue.live().fps {
                 left.push(mono(format!("{fps:.1} fps")).into_any_element());
             }
-            if let Some(eta) = self.queue.live.eta_seconds {
+            if let Some(eta) = self.queue.live().eta_seconds {
                 left.push(mono(format!("ETA {}", format_clock(eta))).into_any_element());
             }
         } else {
@@ -859,15 +862,7 @@ impl Kestrel {
     pub fn render_banners(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.theme();
         let mut banners = Vec::new();
-        let missing: Vec<&str> = [
-            ("FFmpeg", self.tools.ffmpeg.is_none()),
-            ("FFprobe", self.tools.ffprobe.is_none()),
-            ("MKVToolNix", self.tools.mkvmerge.is_none()),
-        ]
-        .into_iter()
-        .filter(|(_, missing)| *missing)
-        .map(|(name, _)| name)
-        .collect();
+        let missing = self.missing_tools();
         if !missing.is_empty() {
             let critical = self.tools.ffmpeg.is_none() || self.tools.ffprobe.is_none();
             banners.push(banner(
@@ -886,7 +881,7 @@ impl Kestrel {
                 vec![
                     button("banner-redetect", &t, BtnKind::Default, true)
                         .child("Re-detect")
-                        .on_click(cx.listener(|this, _, _, cx| this.redetect_tools(cx)))
+                        .on_click(cx.listener(|this, _, _, cx| this.detect_tools(cx)))
                         .into_any_element(),
                 ],
             ));
@@ -985,10 +980,6 @@ fn banner(
         .child(div().flex_1().min_w_0().text_color(t.text).child(text))
         .children(actions)
         .into_any_element()
-}
-
-pub fn _card_radius() -> f32 {
-    RADIUS_CARD
 }
 
 /// `major.minor` of a version string: everything before the second dot.

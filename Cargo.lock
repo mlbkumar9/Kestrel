@@ -3416,6 +3416,7 @@ dependencies = [
  "dirs 5.0.1",
  "gpui",
  "kestrel-core",
+ "libc",
  "rfd",
  "ron",
  "serde",

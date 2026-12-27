@@ -6,23 +6,25 @@ use gpui::{
 };
 
 use super::page_scroll;
-use crate::app::Kestrel;
-use crate::state::format::format_clock;
-use crate::state::queue::{JobStatus, WHEN_DONE};
+use crate::app::{JobAction, Kestrel};
+use crate::state::format::{format_clock, format_speed};
+use crate::state::job_details::result_lines;
+use crate::state::queue::{JobStatus, QueueJob, WHEN_DONE};
 use crate::widgets::{
     BtnKind, Col, TagKind, body_row, button, card, header_row, icon, mono, progress_bar, tag,
 };
 
-const COLS: [Col; 6] = [
+const COLS: [Col; 7] = [
     Col::grow(2.2),
+    Col::fixed(96.0),
+    Col::grow(1.4),
+    Col::fixed(130.0),
+    Col::fixed(136.0),
     Col::fixed(100.0),
-    Col::grow(1.6),
-    Col::fixed(220.0),
-    Col::fixed(104.0),
-    Col::fixed(52.0),
+    Col::fixed(48.0),
 ];
 
-fn status_kind(status: &JobStatus) -> TagKind {
+pub fn status_kind(status: &JobStatus) -> TagKind {
     match status {
         JobStatus::Queued | JobStatus::Skipped => TagKind::Plain,
         JobStatus::Encoding => TagKind::Acc,
@@ -33,7 +35,7 @@ fn status_kind(status: &JobStatus) -> TagKind {
 }
 
 impl Kestrel {
-    /// Menu for one queue row: stop, retry, remove and reveal the output.
+    /// Menu for one queue row: its details, stop, retry, remove and reveal the output.
     fn job_menu(&self, cx: &mut Context<Self>, id: u64, status: &JobStatus) -> AnyElement {
         let t = self.theme();
         let key = SharedString::from(format!("q-menu-{id}"));
@@ -64,16 +66,18 @@ impl Kestrel {
             JobStatus::Failed(_) | JobStatus::Cancelled | JobStatus::Skipped
         );
         let can_remove = !matches!(status, JobStatus::Encoding);
-        let entries: [(&str, &str, bool, u8); 4] = [
-            ("pause", "Stop", can_stop, 0),
-            ("refresh", "Retry", can_retry, 1),
-            ("trash", "Remove", can_remove, 2),
-            ("folder", "Reveal output", true, 3),
+        let has_details = self.activity.job(id).is_some();
+        let entries = [
+            ("activity", "Show details", has_details, JobAction::Details),
+            ("stop", "Stop", can_stop, JobAction::Stop),
+            ("refresh", "Retry", can_retry, JobAction::Retry),
+            ("trash", "Remove", can_remove, JobAction::Remove),
+            ("folder", "Reveal output", true, JobAction::Reveal),
         ];
         let menu = open.then(|| {
             let items = entries.into_iter().map(|(glyph, text, enabled, action)| {
                 div()
-                    .id(SharedString::from(format!("q-item-{id}-{action}")))
+                    .id(SharedString::from(format!("q-item-{id}-{action:?}")))
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -135,35 +139,49 @@ impl Kestrel {
             .into_any_element()
     }
 
-    fn job_action(&mut self, id: u64, action: u8, cx: &mut Context<Self>) {
-        match action {
-            0 => {
-                let encoding = self
-                    .queue
-                    .jobs
-                    .iter()
-                    .any(|job| job.id == id && job.status == JobStatus::Encoding);
-                if encoding {
-                    self.stop_queue(cx);
-                } else if let Some(job) = self.queue.find_mut(id) {
-                    job.status = JobStatus::Cancelled;
-                }
-            }
-            1 => self.queue.retry(id),
-            2 => self.queue.remove(id),
-            _ => {
-                if let Some(job) = self.queue.jobs.iter().find(|job| job.id == id) {
-                    let path = if job.output.exists() {
-                        job.output.clone()
-                    } else {
-                        job.output
-                            .parent()
-                            .map_or_else(|| job.input.clone(), std::path::Path::to_path_buf)
-                    };
-                    cx.reveal_path(&path);
-                }
-            }
+    /// Output size and its share of the original, over the time taken or left.
+    fn result_cell(&self, job: &QueueJob) -> AnyElement {
+        let t = self.theme();
+        let (size, time) = result_lines(job).unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(mono(size).text_color(t.text).whitespace_nowrap())
+            .child(
+                mono(time)
+                    .text_size(px(11.0))
+                    .text_color(t.faint)
+                    .whitespace_nowrap(),
+            )
+            .into_any_element()
+    }
+
+    /// The figures under the running job's progress bar.
+    fn live_figures(&self, job: &QueueJob) -> Vec<String> {
+        let live = self.queue.live();
+        let mut figures = Vec::new();
+        figures.extend(job.note.clone());
+        if let Some(progress) = job.progress.filter(|progress| progress.passes > 1) {
+            figures.push(format!("pass {} of {}", progress.pass, progress.passes));
         }
+        if let Some(fps) = live.fps {
+            figures.push(format!("{fps:.1} fps"));
+        }
+        if let Some(speed) = live.speed {
+            figures.push(format!("{} realtime", format_speed(speed)));
+        }
+        if let Some(eta) = live.eta_seconds {
+            figures.push(format!("ETA {}", format_clock(eta)));
+        }
+        figures.push(format!(
+            "elapsed {}",
+            format_clock(self.queue.elapsed_seconds())
+        ));
+        if let Some((size, _)) = result_lines(job).filter(|(size, _)| !size.is_empty()) {
+            figures.push(format!("size {size}"));
+        }
+        figures
     }
 
     pub fn render_queue(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -180,24 +198,7 @@ impl Kestrel {
                     .map_or(String::new(), |(index, total)| {
                         format!(" {index} of {total}")
                     });
-                let live = &self.queue.live;
-                let mut stats: Vec<AnyElement> = Vec::new();
-                if let Some(fps) = live.fps {
-                    stats.push(mono(format!("{fps:.1} fps")).into_any_element());
-                }
-                if let Some(speed) = live.speed {
-                    stats.push(mono(format!("{speed:.1}\u{d7} realtime")).into_any_element());
-                }
-                if let Some(eta) = live.eta_seconds {
-                    stats.push(mono(format!("ETA {}", format_clock(eta))).into_any_element());
-                }
-                stats.push(
-                    mono(format!(
-                        "elapsed {}",
-                        format_clock(self.queue.elapsed_seconds())
-                    ))
-                    .into_any_element(),
-                );
+                let stats = self.live_figures(&job).into_iter().map(mono);
                 let left = div()
                     .flex_1()
                     .min_w(px(260.0))
@@ -331,12 +332,18 @@ impl Kestrel {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(job.name.clone()),
                         )
-                        .child(
-                            mono(job.output.display().to_string())
+                        .child(match &job.status {
+                            // The reason matters more than the path of a file that is not there.
+                            JobStatus::Failed(error) => div()
+                                .text_size(px(11.0))
+                                .text_color(t.bad)
+                                .truncate()
+                                .child(error.lines().next().unwrap_or_default().to_owned()),
+                            _ => mono(job.output_path().display().to_string())
                                 .text_size(px(11.0))
                                 .text_color(t.faint)
                                 .truncate(),
-                        )
+                        })
                         .into_any_element(),
                     tag(job.kind.label(), TagKind::Plain, &t).into_any_element(),
                     mono(job.summary.clone())
@@ -352,6 +359,7 @@ impl Kestrel {
                             &t,
                         ))
                         .into_any_element(),
+                    self.result_cell(job),
                     tag(job.status.label(), status_kind(&job.status), &t).into_any_element(),
                     self.job_menu(cx, job.id, &job.status),
                 ];
@@ -363,7 +371,15 @@ impl Kestrel {
             .child(header_row(
                 &t,
                 &COLS,
-                &["Job", "Type", "Settings", "Progress", "Status", ""],
+                &[
+                    "Job",
+                    "Type",
+                    "Settings",
+                    "Progress",
+                    "Size and time",
+                    "Status",
+                    "",
+                ],
             ))
             .children(rows)
             .when(empty, |this| {

@@ -6,8 +6,10 @@ use gpui::{
     Pixels, Point, SharedString, Window, div, point, prelude::*, px,
 };
 
+use kestrel_core::presets::Preset;
+
 use crate::app::{Kestrel, Pick};
-use crate::state::presets;
+use crate::state::{Page, presets};
 use crate::widgets::input::{TextEvent, TextInput};
 use crate::widgets::overlay::{overlay_panel, scrim};
 use crate::widgets::{BtnKind, TagKind, button, icon};
@@ -384,5 +386,47 @@ impl Kestrel {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+impl Kestrel {
+    pub fn selected_preset_index(&self) -> usize {
+        self.presets
+            .iter()
+            .position(|preset| preset.name == self.form.preset)
+            .unwrap_or(0)
+    }
+
+    pub fn load_preset(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(preset) = self.presets.get(index).cloned() {
+            self.form.apply_job_settings(&preset.name, &preset.settings);
+            self.measured = None;
+            cx.notify();
+        }
+    }
+
+    pub fn load_preset_and_open(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.load_preset(index, cx);
+        self.go(Page::Transcode, cx);
+    }
+
+    pub fn save_preset(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.toast("Enter a preset name", TagKind::Warn, cx);
+            return;
+        }
+        self.next_preset += 1;
+        let preset = Preset {
+            id: format!("user-{}", self.next_preset),
+            name: name.to_owned(),
+            description: "Saved from the Transcode page".to_owned(),
+            builtin: false,
+            settings: self.form.to_job_settings(),
+        };
+        self.form.preset = preset.name.clone();
+        self.presets.push(preset);
+        self.save_dialog = None;
+        self.toast(format!("Saved preset {name}"), TagKind::Ok, cx);
     }
 }

@@ -101,7 +101,10 @@ fn remux_with(
     let messages = events
         .iter()
         .filter_map(|event| match event {
-            WorkerEvent::Log(message) => Some(message.clone()),
+            WorkerEvent::Log(message) | WorkerEvent::JobLog { text: message, .. } => {
+                Some(message.clone())
+            }
+            WorkerEvent::Command { display, .. } => Some(display.clone()),
             WorkerEvent::JobUpdated {
                 detail: Some(message),
                 ..
@@ -338,7 +341,10 @@ fn ffmpeg_mp4_remux_converts_text_subtitles_and_skips_picture_subtitles_with_a_w
     let messages = remux(&fixture, settings, &output);
 
     assert!(
-        messages.contains("warning: Skipped external subtitle forced.sup"),
+        messages
+            .matches("Skipped external subtitle forced.sup")
+            .count()
+            == 1,
         "missing skip warning in:\n{messages}"
     );
     let streams = probe_streams(&fixture, &output);

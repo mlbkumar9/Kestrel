@@ -49,6 +49,7 @@ impl Kestrel {
         let badge = match tool.as_ref().and_then(|tool| tool.version.as_deref()) {
             Some(version) => tag(tool_version(version), TagKind::Ok, &t),
             None if tool.is_some() => tag("unknown", TagKind::Warn, &t),
+            None if self.detecting_tools => tag("detecting", TagKind::Plain, &t),
             None => tag("missing", TagKind::Bad, &t),
         };
         field(
@@ -96,7 +97,7 @@ impl Kestrel {
                         div().flex_1().flex().justify_end().child(
                             button("set-redetect-tools", &t, BtnKind::Default, true)
                                 .child("Re-detect tools")
-                                .on_click(cx.listener(|this, _, _, cx| this.redetect_tools(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| this.detect_tools(cx))),
                         ),
                     ),
             )

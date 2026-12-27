@@ -62,6 +62,10 @@ impl Kestrel {
         if self.metrics.is_running() {
             return;
         }
+        if self.detecting_tools {
+            self.metrics_after_detection = true;
+            return;
+        }
         if self.tools.ffmpeg.is_none() || self.tools.ffprobe.is_none() {
             self.toast("FFmpeg and FFprobe were not found", TagKind::Warn, cx);
             return;

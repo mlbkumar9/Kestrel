@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod format;
+pub mod job_details;
 pub mod library;
 pub mod metric_graph;
 pub mod metrics;
