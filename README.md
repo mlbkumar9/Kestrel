@@ -20,6 +20,8 @@ Download Kestrel 4.3 from the [v4.3.0 release](https://github.com/mlbkumar9/Kest
 
 ## Download
 
+> Kestrel 4.3.0 is coming soon, so the 4.3.0 links on this page do not work yet. Until then, download [Kestrel 4.2.0](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.2.0).
+
 Get the files from the [v4.3.0 release](https://github.com/mlbkumar9/Kestrel/releases/tag/v4.3.0). Pick one per system:
 
 | System | File | Notes |
