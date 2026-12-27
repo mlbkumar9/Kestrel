@@ -259,9 +259,10 @@ fn a_vmaf_target_maps_to_the_job_and_back() {
     assert_eq!((back.target_vmaf, back.target_max_size), (93, 0));
     assert!(back.video_summary().ends_with("VMAF 93"));
     // A half-typed value stays within what the search accepts.
+    assert_eq!(form.vmaf_target_problem(false), None);
     form.target_vmaf = 9;
     assert_eq!(form.vmaf_target(), 50);
-    assert_eq!(form.vmaf_target_problem(false), None);
+    assert!(form.vmaf_target_problem(false).unwrap().contains("use 50"));
     assert!(form.vmaf_target_problem(true).is_some());
     form.encoder = VideoEncoder::X264;
     assert!(form.vmaf_target_problem(false).is_some());

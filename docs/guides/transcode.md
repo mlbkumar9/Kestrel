@@ -178,7 +178,7 @@ VMAF rates how close an encode looks to its source, from 0 to 100. With **Target
 | Target VMAF | The score to reach, 50 to 99. The default is 95. A higher score gives a larger file. |
 | Largest size | The job fails, and writes no file, if reaching the score would take more than this share of the source size. The default is 80%. 0 means no limit. |
 
-When the job runs, Kestrel cuts up to five 10-second samples from the source, or uses the whole of a short video. It encodes them with your settings at one CRF after another, and scores each result, until it has a CRF that reaches the target and stays close to it. Then it encodes the whole file at that CRF. The Queue shows the test it is on, and **Stop** ends the search. Activity lists each CRF that was tested with its score.
+When the job runs, Kestrel cuts up to five 10-second samples from the source, or uses the whole of a short video. It encodes them with your settings at one CRF after another, and scores each result, until it has a CRF that reaches the target and stays close to it. Then it encodes the whole file at that CRF. The Queue names the test it is on, with a bar that fills once for each test, and **Stop** ends the search. Activity lists each CRF with its score as soon as it is tested.
 
 - The search adds the time of several short encodes to each job. It pays off on long videos.
 - The score comes from the samples, so the whole file can differ a little. To check it, [score the finished file](#scoring-finished-files).

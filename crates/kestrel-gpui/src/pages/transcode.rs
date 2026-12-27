@@ -101,6 +101,39 @@ impl Kestrel {
         field(label, &t, input)
     }
 
+    /// [`Self::fnum`] for a number from 0 to `max`. A larger number becomes `max` in the field at
+    /// once, so the field never shows a value the job does not use.
+    #[allow(clippy::too_many_arguments)]
+    fn fnum_max(
+        &mut self,
+        cx: &mut Context<Self>,
+        window: &mut Window,
+        id: &'static str,
+        label: &'static str,
+        value: u32,
+        max: u32,
+        on: impl Fn(&mut Kestrel, u32) + 'static,
+    ) -> Div {
+        let t = self.theme();
+        let input = self.field_number(
+            cx,
+            window,
+            id,
+            i64::from(value),
+            InputCfg::default(),
+            move |this, number, cx| {
+                let number = number.max(0);
+                if number > i64::from(max)
+                    && let Some(input) = this.inputs.get(id).cloned()
+                {
+                    input.update(cx, |input, cx| input.set_text(&max.to_string(), cx));
+                }
+                on(this, number.min(i64::from(max)) as u32);
+            },
+        );
+        field(label, &t, input)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ftext(
         &mut self,
@@ -1006,21 +1039,23 @@ impl Kestrel {
         cx: &mut Context<Self>,
     ) -> Div {
         let t = self.theme();
-        let target = self.fnum(
+        let target = self.fnum_max(
             cx,
             window,
             "tr-target-vmaf",
             "Target VMAF (50 to 99)",
-            i64::from(form.target_vmaf),
-            |this, n| this.form.target_vmaf = n.clamp(0, 99) as u32,
+            form.target_vmaf,
+            99,
+            |this, n| this.form.target_vmaf = n,
         );
-        let limit = self.fnum(
+        let limit = self.fnum_max(
             cx,
             window,
             "tr-target-size",
             "Largest size (% of source)",
-            i64::from(form.target_max_size),
-            |this, n| this.form.target_max_size = n.clamp(0, 1000) as u32,
+            form.target_max_size,
+            1000,
+            |this, n| this.form.target_max_size = n,
         );
         let hdr = self
             .library

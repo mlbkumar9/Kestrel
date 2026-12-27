@@ -259,6 +259,11 @@ fn a_queue_job_over_the_size_limit_writes_no_file() {
     let events = worker::run_queue_blocking(queue(&env, 98.0, Some(1)));
     let error = report(&events).error.clone().expect("the job fails");
     assert!(error.contains("above the limit of 1%"), "{error}");
+    // What was tested is known although the search came to nothing.
+    let tested = events.iter().any(
+        |event| matches!(event, WorkerEvent::JobLog { text, .. } if text.contains("scores VMAF")),
+    );
+    assert!(tested);
     assert!(!env.directory.join("out.mkv").exists());
 }
 

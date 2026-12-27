@@ -92,6 +92,8 @@ pub enum WorkerEvent {
     JobNote {
         job_id: u64,
         text: String,
+        /// Progress of this step alone, from 0 to 100.
+        percent: u32,
     },
     /// The command line of one pass, sent before the first pass starts.
     Command {

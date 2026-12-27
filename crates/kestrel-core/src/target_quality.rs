@@ -17,6 +17,7 @@ use crate::transcode::{
     VideoSettings, build_ffmpeg_segment_arguments, is_text_subtitle, selected_burn_in_subtitle,
     video_filter_chain_at,
 };
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -37,6 +38,8 @@ const MAX_SAMPLES: usize = 5;
 const SECONDS_PER_SAMPLE: f64 = 12.0 * 60.0;
 /// A score this far above the target ends the search.
 const TOLERANCE: f64 = 0.25;
+/// How far under the target the best score may be for the search to look for a peak.
+const PEAK_MARGIN: f64 = 0.5;
 /// CRF values tried at most.
 const MAX_ROUNDS: usize = 8;
 
@@ -122,9 +125,10 @@ pub struct TargetOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TargetError {
     Cancelled,
-    /// Even the best quality searched stays under the target.
+    /// Every CRF tested stays under the target.
     Unreachable {
         target: f64,
+        /// The highest score seen.
         best: Probe,
     },
     /// The target needs a file larger than the limit.
@@ -198,6 +202,8 @@ pub enum TargetStage {
     Sampling,
     /// Encoding and scoring the samples at `crf`; `round` counts from 1.
     Testing { round: usize, crf: f64 },
+    /// The test of one CRF has ended.
+    Tested(Probe),
 }
 
 /// Lets another thread stop a running search.
@@ -260,25 +266,28 @@ fn search(
     target: f64,
     mut probe: impl FnMut(usize, f64) -> Result<Probe, TargetError>,
 ) -> Result<(Probe, Vec<Probe>), TargetError> {
-    let mut probes = Vec::new();
-    // Highest index that met the target and lowest that missed it.
-    let mut pass: Option<(i32, Probe)> = None;
-    let mut miss: Option<(i32, Probe)> = None;
+    let mut probes: Vec<Probe> = Vec::new();
+    let mut tested: BTreeMap<i32, Probe> = BTreeMap::new();
     let mut index = scale.index(scale.start);
     for round in 1..=MAX_ROUNDS {
         let result = probe(round, scale.crf(index))?;
         probes.push(result);
-        if result.vmaf >= target {
-            pass = Some((index, result));
-            if result.vmaf - target <= TOLERANCE || index == scale.last_index() {
-                break;
-            }
-        } else {
-            miss = Some((index, result));
-            if index == 0 {
-                break;
-            }
+        tested.insert(index, result);
+        if result.vmaf >= target
+            && (result.vmaf - target <= TOLERANCE || index == scale.last_index())
+        {
+            break;
         }
+        // Highest index that met the target, and the lowest above it that missed.
+        let pass = tested
+            .iter()
+            .rev()
+            .find(|(_, probe)| probe.vmaf >= target)
+            .map(|(index, probe)| (*index, *probe));
+        let miss = tested
+            .iter()
+            .find(|(index, probe)| probe.vmaf < target && pass.is_none_or(|(low, _)| **index > low))
+            .map(|(index, probe)| (*index, *probe));
         index = match (pass, miss) {
             (Some((low, _)), Some((high, _))) if high - low <= 1 => break,
             (Some((low, above)), Some((high, below))) => {
@@ -291,6 +300,10 @@ fn search(
                 let steps = (above.vmaf - target) / scale.slope / scale.step * 1.2;
                 (low + (steps.ceil() as i32).max(1)).min(scale.last_index())
             }
+            (None, Some((0, _))) => match near_miss(&tested, target) {
+                Some(next) => next,
+                None => break,
+            },
             (None, Some((high, below))) => {
                 let steps = (target - below.vmaf) / scale.slope / scale.step * 1.2;
                 (high - (steps.ceil() as i32).max(1)).max(0)
@@ -298,11 +311,37 @@ fn search(
             (None, None) => unreachable!("every round sets one side"),
         };
     }
-    match (pass, miss) {
-        (Some((_, best)), _) => Ok((best, probes)),
-        (None, Some((_, best))) => Err(TargetError::Unreachable { target, best }),
-        (None, None) => Err(TargetError::Failed("No CRF was tested".to_owned())),
+    if let Some(best) = tested.values().rev().find(|probe| probe.vmaf >= target) {
+        return Ok((*best, probes));
     }
+    match highest_score(&tested) {
+        Some((_, best)) => Err(TargetError::Unreachable { target, best }),
+        None => Err(TargetError::Failed("No CRF was tested".to_owned())),
+    }
+}
+
+fn highest_score(tested: &BTreeMap<i32, Probe>) -> Option<(i32, Probe)> {
+    tested
+        .iter()
+        .max_by(|a, b| a.1.vmaf.total_cmp(&b.1.vmaf))
+        .map(|(index, probe)| (*index, *probe))
+}
+
+/// Where to look once even the lowest CRF missed. SVT-AV1 can score best a few steps above it,
+/// so a target within [`PEAK_MARGIN`] of the best score is tried next to that score: in the
+/// middle of the wider gap beside it.
+fn near_miss(tested: &BTreeMap<i32, Probe>, target: f64) -> Option<i32> {
+    let (peak, best) = highest_score(tested)?;
+    if target - best.vmaf > PEAK_MARGIN {
+        return None;
+    }
+    let below = tested.range(..peak).next_back().map(|(index, _)| *index);
+    let above = tested.range(peak + 1..).next().map(|(index, _)| *index);
+    let next = [below, above]
+        .into_iter()
+        .flatten()
+        .max_by_key(|other| (other - peak).abs())?;
+    ((next - peak).abs() > 1).then_some((next + peak) / 2)
 }
 
 static NEXT_SEARCH: AtomicUsize = AtomicUsize::new(0);
@@ -595,12 +634,17 @@ pub fn find_crf(
             model = summary.model.unwrap_or_default();
         }
         let whole = duration / sampled;
-        Ok(Probe {
+        let probe = Probe {
             crf,
             vmaf: score / frames.max(1) as f64,
             predicted_bytes: (bytes as f64 * whole).round() as u64,
             predicted_time: elapsed.mul_f64(whole),
-        })
+        };
+        progress(TargetProgress {
+            stage: TargetStage::Tested(probe),
+            fraction: 1.0,
+        });
+        Ok(probe)
     })?;
 
     if let Some(limit) = request.max_size_percent {
@@ -688,6 +732,29 @@ mod tests {
         };
         assert_eq!(best.crf, 8.0);
         assert!(error.to_string().contains("94.2 at CRF 8"), "{error}");
+    }
+
+    #[test]
+    fn a_target_just_under_a_peak_is_found() {
+        // Shaped like SVT-AV1 on Windows: best near CRF 20, slightly worse at CRF 8.
+        let peaked = |crf: f64| {
+            if crf < 20.0 {
+                94.12 - (20.0 - crf) * 0.016
+            } else {
+                94.12 - (crf - 20.0).powi(2) * 0.02
+            }
+        };
+        for target in [93.95, 94.0, 94.05] {
+            let (best, probes) = run(VideoEncoder::SvtAv1, target, peaked).unwrap();
+            assert!(best.vmaf >= target, "{target}: {best:?}");
+            assert!(probes.len() <= MAX_ROUNDS);
+        }
+        let TargetError::Unreachable { best, .. } =
+            run(VideoEncoder::SvtAv1, 94.5, peaked).unwrap_err()
+        else {
+            panic!("94.5 is out of reach");
+        };
+        assert!(best.vmaf > peaked(8.0), "{best:?} is not the best score");
     }
 
     #[test]

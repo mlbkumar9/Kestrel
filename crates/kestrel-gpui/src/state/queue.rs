@@ -354,9 +354,14 @@ impl QueueState {
                     job.progress = None;
                 }
             }
-            WorkerEvent::JobNote { job_id, text } => {
+            WorkerEvent::JobNote {
+                job_id,
+                text,
+                percent,
+            } => {
                 if let Some(job) = self.find_mut(*job_id) {
                     job.note = Some(text.clone());
+                    job.percent = (*percent).min(100);
                     // Speed and time left belong to the encode, not to what runs now.
                     job.progress = None;
                 }
@@ -492,6 +497,20 @@ mod tests {
                 ..JobProgress::default()
             },
         }
+    }
+
+    #[test]
+    fn a_step_before_or_after_the_encode_moves_the_bar_and_drops_the_encode_figures() {
+        let mut queue = queue_with_jobs(1);
+        queue.apply(&progress(1, 30.0, 12.0));
+        queue.apply(&WorkerEvent::JobNote {
+            job_id: 1,
+            text: "VMAF 95: test 1 at CRF 23".to_owned(),
+            percent: 40,
+        });
+        assert_eq!(queue.jobs[0].percent, 40);
+        assert_eq!(queue.jobs[0].progress, None);
+        assert!(queue.jobs[0].note.as_ref().unwrap().contains("test 1"));
     }
 
     fn update(job_id: u64, status: FileStatus) -> WorkerEvent {

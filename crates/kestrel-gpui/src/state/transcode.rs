@@ -791,12 +791,14 @@ impl TranscodeForm {
             .clamp(*range.start() as u32, *range.end() as u32)
     }
 
-    /// Why a VMAF target cannot run with the chosen encoder or source.
+    /// Why a VMAF target cannot run as it is set up, or is not used as typed.
     pub fn vmaf_target_problem(&self, hdr: bool) -> Option<&'static str> {
         if !target_quality::supports(&self.encoder) {
             Some("Choose H.265 (x265) or AV1 (SVT) to encode to a VMAF target.")
         } else if hdr && self.hdr != 1 {
             Some("The source is HDR. Turn on tone mapping to use a VMAF target.")
+        } else if self.target_vmaf != self.vmaf_target() {
+            Some("The lowest target is 50, so the job will use 50.")
         } else {
             None
         }

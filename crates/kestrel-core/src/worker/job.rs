@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime};
 use crate::metrics::{self, EncodeScore, MetricsError};
 use crate::mkv;
 use crate::subtitles::prepare_text_subtitle;
-use crate::target_quality::{self, TargetProgress, TargetRequest, TargetStage};
+use crate::target_quality::{self, TargetRequest, TargetStage};
 use crate::tools;
 use crate::transcode::{
     Crop, Deinterlace, JobResources, RateControl, VideoSettings, burns_image_subtitle,
@@ -324,7 +324,8 @@ fn score_output(
                             shown = Some(percent);
                             events.send(WorkerEvent::JobNote {
                                 job_id: job.id,
-                                text: format!("Scoring the finished file, {percent}%"),
+                                text: "Scoring the finished file".to_owned(),
+                                percent,
                             });
                         }
                     },
@@ -376,20 +377,22 @@ fn find_target_crf(
     let guard = control.begin_search(job.id);
     let mut shown = None;
     let outcome = target_quality::find_crf(&request, &guard.search, &mut |progress| {
+        if let TargetStage::Tested(probe) = progress.stage {
+            let text = format!("CRF {} scores VMAF {:.2}", probe.crf, probe.vmaf);
+            events.job_log(job.id, LogLevel::Info, text);
+            return;
+        }
         let percent = (progress.fraction * 100.0) as u32;
         if shown != Some((progress.stage, percent)) {
             shown = Some((progress.stage, percent));
             events.send(WorkerEvent::JobNote {
                 job_id: job.id,
-                text: search_note(vmaf, &progress),
+                text: search_note(vmaf, progress.stage),
+                percent,
             });
         }
     })
     .map_err(|error| error.to_string())?;
-    for probe in &outcome.probes {
-        let text = format!("CRF {} scores VMAF {:.2}", probe.crf, probe.vmaf);
-        events.job_log(job.id, LogLevel::Info, text);
-    }
     let best = outcome.best;
     let text = format!(
         "Encoding at CRF {} for VMAF {vmaf} ({} test encodes)",
@@ -400,6 +403,7 @@ fn find_target_crf(
     events.send(WorkerEvent::JobNote {
         job_id: job.id,
         text,
+        percent: 0,
     });
     if let VideoSettings::Encode(encode) = &mut job.settings.video {
         encode.rate = RateControl::Native(best.crf as f32);
@@ -408,13 +412,13 @@ fn find_target_crf(
     Ok(())
 }
 
-fn search_note(target: f32, progress: &TargetProgress) -> String {
-    let percent = (progress.fraction * 100.0) as u32;
-    match progress.stage {
-        TargetStage::Sampling => format!("VMAF {target}: preparing samples {percent}%"),
+fn search_note(target: f32, stage: TargetStage) -> String {
+    match stage {
+        TargetStage::Sampling => format!("VMAF {target}: preparing samples"),
         TargetStage::Testing { round, crf } => {
-            format!("VMAF {target}: test {round} at CRF {crf}, {percent}%")
+            format!("VMAF {target}: test {round} at CRF {crf}")
         }
+        TargetStage::Tested(probe) => format!("VMAF {target}: CRF {} tested", probe.crf),
     }
 }
 
