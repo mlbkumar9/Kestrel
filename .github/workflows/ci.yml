@@ -62,7 +62,7 @@ jobs:
           workspaces: . -> target
       # GPUI release shaders require fxc.exe on a Windows host.
       - name: Build GPUI
-        run: cargo build --release -p kestrel-gpui
+        run: cargo build --release -p kestrel-gpui -p kestrel-setup
       - name: Package portable zip
         shell: pwsh
         run: |
@@ -92,6 +92,11 @@ jobs:
         with:
           name: gpui-windows-release
           path: target/release/kestrel-gpui.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-program
+          path: target/release/kestrel-setup.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -173,30 +178,32 @@ jobs:
           done
 
   msi:
-    name: Windows MSI packaging
-    runs-on: ubuntu-latest
+    name: Windows installer packaging
+    runs-on: windows-latest
     needs: gpui-windows
     steps:
       - uses: actions/checkout@v4
-      - name: Install MSI tooling
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y msitools wixl
-      - name: Test MSI packaging
-        run: scripts/test-msi.sh
-      # Real MSI from the CI-built exe and bundled tools, for the upgrade test below.
+      - name: Test silent installs
+        shell: pwsh
+        run: ./scripts/test-msi-features.ps1 -OutputDirectory msi-features
+      # Real installer from the CI-built programs and bundled tools, for the tests below.
       - uses: actions/download-artifact@v4
         with:
           name: gpui-windows-package
           path: package
-      - name: Build MSI from the CI package
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-program
+          path: setup-program
+      - name: Build MSI and setup from the CI package
+        shell: pwsh
         run: |
-          set -euo pipefail
-          version="$(grep -m1 '^version' crates/kestrel-gpui/Cargo.toml | cut -d'"' -f2)"
-          mkdir -p stage dist
-          unzip -q package/Kestrel-ci-windows-x64.zip -d stage
-          ./scripts/build-msi.sh stage "$version" "dist/Kestrel-ci-windows-x64.msi"
-          echo "$version" > dist/version.txt
+          $version = [regex]::Match((Get-Content crates/kestrel-gpui/Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+          Expand-Archive -LiteralPath package/Kestrel-ci-windows-x64.zip -DestinationPath stage
+          ./scripts/build-msi.ps1 -StageDirectory stage -Version $version -OutputMsi dist/Kestrel-ci-windows-x64.msi
+          ./scripts/build-setup.ps1 -SetupBinary setup-program/kestrel-setup.exe -Msi dist/Kestrel-ci-windows-x64.msi `
+            -StageDirectory stage -Output dist/Kestrel-ci-windows-x64-setup.exe
+          Set-Content -LiteralPath dist/version.txt -Value $version
       - uses: actions/upload-artifact@v4
         with:
           name: ci-windows-msi
@@ -204,6 +211,20 @@ jobs:
             dist/Kestrel-ci-windows-x64.msi
             dist/version.txt
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-windows-setup
+          path: |
+            dist/Kestrel-ci-windows-x64-setup.exe
+            dist/version.txt
+          if-no-files-found: error
+      - name: Upload msiexec logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msi-features-logs
+          path: msi-features/*.log
+          if-no-files-found: warn
 
   msi-upgrade:
     name: Windows MSI upgrade from 4.0.0
@@ -237,4 +258,38 @@ jobs:
         with:
           name: msi-upgrade-logs
           path: msi-upgrade-logs
+          if-no-files-found: warn
+
+  setup:
+    name: Windows setup program
+    runs-on: windows-latest
+    needs: msi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-windows-setup
+          path: new
+      - name: Download the published 4.2.0 MSI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v4.2.0 -R ${{ github.repository }} -p "Kestrel-v4.2.0-windows-x64.msi" --dir old
+          if ($LASTEXITCODE -ne 0) { throw "gh release download failed" }
+      - name: Install, repair, remove and update
+        shell: pwsh
+        run: |
+          $version = (Get-Content new/version.txt -Raw).Trim()
+          ./scripts/test-setup.ps1 `
+            -OldMsi "old/Kestrel-v4.2.0-windows-x64.msi" `
+            -Setup "new/Kestrel-ci-windows-x64-setup.exe" `
+            -ExpectedVersion $version `
+            -OutputDirectory "setup-test"
+      - name: Upload pictures of the pages and Windows Installer logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-test
+          path: setup-test
           if-no-files-found: warn

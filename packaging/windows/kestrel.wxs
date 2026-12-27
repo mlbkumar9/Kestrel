@@ -1,80 +1,126 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Windows installer. Built on Windows with WiX Toolset 3.14 by scripts/build-msi.ps1.
+     It has no pages of its own: the setup window is crates/kestrel-setup, which carries this MSI inside. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="Kestrel" Language="1033" Version="$(var.Version)"
            Manufacturer="Kestrel" UpgradeCode="{E110F64D-5C3D-5E2D-9B02-53217F2CAEA5}">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
-    <!-- Keep this Upgrade before MajorUpgrade: Windows Installer rejects wixl's row order otherwise (error 2229). -->
-    <Upgrade Id="{bba02aaf-78ca-41e3-8586-b84b471755ed}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="Kestrel $(var.Version) Setup" />
+    <!-- An older Kestrel is removed and replaced in the same run. Settings and presets are in %APPDATA% and are not touched. -->
+    <!-- The old version is removed inside the transaction, so a cancelled or failed upgrade puts it back. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of Kestrel is already installed." />
+    <Upgrade Id="{BBA02AAF-78CA-41E3-8586-B84B471755ED}">
       <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="$(var.Version)" IncludeMaximum="no"
-                      Property="LEGACY_V2_FOUND" OnlyDetect="no"/>
+                      Property="LEGACY_V2_FOUND" OnlyDetect="no" />
     </Upgrade>
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Kestrel is already installed." />
-    <Media Id="1" Cabinet="Kestrel.cab" EmbedCab="yes" />
-    <Icon Id="KestrelIcon" SourceFile="$(var.StageDir)/kestrel.ico" />
-    <!-- wixl leaves File.Version empty, so a major upgrade would keep the old versioned exe during costing and
-         then delete it when RemoveExistingProducts runs. "a" reinstalls every file regardless of version. -->
-    <Property Id="REINSTALLMODE" Value="amus" />
-    <Property Id="ARPPRODUCTICON" Value="KestrelIcon" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <Feature Id="ProductFeature" Title="Kestrel" Level="1">
+    <Icon Id="KestrelIcon" SourceFile="$(var.StageDir)\kestrel.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- Repair in Control Panel would ask for the MSI, which setup unpacks to a temporary folder. The setup file repairs. -->
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPPRODUCTICON" Value="KestrelIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/mlbkumar9/Kestrel" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/mlbkumar9/Kestrel/issues" />
+    <!-- "a" installs every file whatever its version. Without it, an upgrade that bundles an older build of a tool
+         would keep the installed copy during costing and then delete it with the old product. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <!-- icuuc.dll and the DirectComposition calls the app imports need Windows 10 version 1903 (build 18362). -->
+    <Property Id="WINDOWSBUILD">
+      <RegistrySearch Id="WindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" />
+    </Property>
+    <Condition Message="Kestrel needs a 64-bit version of Windows 11, or Windows 10 version 1903 or later.">
+      <![CDATA[Installed OR (VersionNT64 AND WINDOWSBUILD >= 18362)]]>
+    </Condition>
+
+    <!-- Upgrade in place: reuse the folder of the installed Kestrel unless INSTALLFOLDER is given on the command line. -->
+    <Property Id="PREVIOUSFOLDER">
+      <ComponentSearch Id="PreviousFolder" Guid="{5A0A83FB-0598-4B63-ABEF-7B399D4442F8}" Type="file">
+        <DirectorySearch Id="PreviousFolderParent" Depth="0" AssignToProperty="yes" />
+      </ComponentSearch>
+    </Property>
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSFOLDER]" After="AppSearch" Sequence="first">
+      PREVIOUSFOLDER AND NOT INSTALLFOLDER
+    </SetProperty>
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+
+    <Feature Id="ProductFeature" Title="Kestrel" Level="1" Absent="disallow" AllowAdvertise="no">
       <ComponentRef Id="ApplicationFiles" />
       <ComponentRef Id="FfmpegBinaries" />
       <ComponentRef Id="FfmpegLicense" />
       <ComponentRef Id="MkvToolnixFiles" />
-      <!-- MKVTOOLNIX_DLL_REFS -->
-      <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="LegacyLangMuxCleanup" />
+    </Feature>
+    <!-- The setup window switches these. A plain install of the MSI adds the Start menu entry only. -->
+    <Feature Id="StartMenuFeature" Title="Start menu shortcut" Level="1" AllowAdvertise="no">
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+    <Feature Id="DesktopFeature" Title="Desktop shortcut" Level="2" AllowAdvertise="no">
+      <ComponentRef Id="DesktopShortcut" />
     </Feature>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="LegacyLangMuxFolder" Name="LangMux" />
         <Directory Id="INSTALLFOLDER" Name="Kestrel">
-          <Component Id="ApplicationFiles" Guid="{5a0a83fb-0598-4b63-abef-7b399d4442f8}">
-            <File Id="KestrelExe" Name="Kestrel.exe" Source="$(var.StageDir)/Kestrel.exe" KeyPath="yes" />
-            <File Id="RootLicense" Name="LICENSE" Source="$(var.StageDir)/LICENSE" />
-            <File Id="Readme" Name="README.md" Source="$(var.StageDir)/README.md" />
-            <File Id="ThirdPartyNotices" Name="THIRD_PARTY_NOTICES.md" Source="$(var.StageDir)/THIRD_PARTY_NOTICES.md" />
-            <File Id="KestrelIconFile" Name="kestrel.ico" Source="$(var.StageDir)/kestrel.ico" />
+          <Component Id="ApplicationFiles" Guid="{5A0A83FB-0598-4B63-ABEF-7B399D4442F8}">
+            <File Id="KestrelExe" Name="Kestrel.exe" Source="$(var.StageDir)\Kestrel.exe" KeyPath="yes" />
+            <File Id="RootLicense" Name="LICENSE" Source="$(var.StageDir)\LICENSE" />
+            <File Id="Readme" Name="README.md" Source="$(var.StageDir)\README.md" />
+            <File Id="ThirdPartyNotices" Name="THIRD_PARTY_NOTICES.md" Source="$(var.StageDir)\THIRD_PARTY_NOTICES.md" />
+            <File Id="KestrelIconFile" Name="kestrel.ico" Source="$(var.StageDir)\kestrel.ico" />
           </Component>
-          <!-- The LangMux 1.0.0 MSI skips RemoveShortcuts when an upgrade removes it; scripts/build-msi.sh adds RemoveFile rows
-               for this component (wixl has no RemoveFile support) that delete those shortcuts, and conditions the
-               component on the LangMux 1.0.0 MSI being replaced so a stand-alone LangMux keeps its shortcuts. -->
-          <Component Id="LegacyLangMuxCleanup" Guid="{9c4d6a1e-2b7f-4e0a-8c35-d1f0a7b2c6e4}">
+          <!-- The LangMux 1.0.0 MSI skips RemoveShortcuts when an upgrade removes it. Delete its shortcuts, but only when
+               that MSI is the one being replaced, so a stand-alone LangMux keeps them. -->
+          <Component Id="LegacyLangMuxCleanup" Guid="{9C4D6A1E-2B7F-4E0A-8C35-D1F0A7B2C6E4}">
+            <Condition><![CDATA[WIX_UPGRADE_DETECTED >< "{B8A9B972-0392-476D-91E5-99DE012FDFCB}"]]></Condition>
+            <RemoveFile Id="RemoveLegacyUninstallShortcut" Directory="LegacyLangMuxFolder" Name="Uninstall LangMux.lnk" On="install" />
+            <RemoveFolder Id="RemoveLegacyLangMuxFolder" Directory="LegacyLangMuxFolder" On="install" />
+            <RemoveFile Id="RemoveLegacyMenuShortcut" Directory="LegacyLangMuxMenuFolder" Name="LangMux.lnk" On="install" />
+            <RemoveFolder Id="RemoveLegacyLangMuxMenuFolder" Directory="LegacyLangMuxMenuFolder" On="install" />
+            <RemoveFile Id="RemoveLegacyDesktopShortcut" Directory="DesktopFolder" Name="LangMux.lnk" On="install" />
             <RegistryValue Root="HKLM" Key="Software\mlbkumar9\Kestrel"
                            Name="LegacyLangMuxCleanup" Type="integer" Value="1" KeyPath="yes" />
           </Component>
           <Directory Id="ToolsFolder" Name="tools">
             <Directory Id="FfmpegFolder" Name="ffmpeg">
-              <Component Id="FfmpegLicense" Guid="{83c21b28-a2eb-4e4e-9ac9-efc8063a2af1}">
-                <File Id="FfmpegLicenseFile" Name="LICENSE" Source="$(var.StageDir)/tools/ffmpeg/LICENSE" KeyPath="yes" />
+              <Component Id="FfmpegLicense" Guid="{83C21B28-A2EB-4E4E-9AC9-EFC8063A2AF1}">
+                <File Id="FfmpegLicenseFile" Name="LICENSE" Source="$(var.StageDir)\tools\ffmpeg\LICENSE" KeyPath="yes" />
               </Component>
               <Directory Id="FfmpegBinFolder" Name="bin">
-                <Component Id="FfmpegBinaries" Guid="{0f98422c-9148-4f56-8d8e-4e576de1af3e}">
-                  <File Id="FfmpegExe" Name="ffmpeg.exe" Source="$(var.StageDir)/tools/ffmpeg/bin/ffmpeg.exe" KeyPath="yes" />
-                  <File Id="FfprobeExe" Name="ffprobe.exe" Source="$(var.StageDir)/tools/ffmpeg/bin/ffprobe.exe" />
+                <Component Id="FfmpegBinaries" Guid="{0F98422C-9148-4F56-8D8E-4E576DE1AF3E}">
+                  <File Id="FfmpegExe" Name="ffmpeg.exe" Source="$(var.StageDir)\tools\ffmpeg\bin\ffmpeg.exe" KeyPath="yes" />
+                  <File Id="FfprobeExe" Name="ffprobe.exe" Source="$(var.StageDir)\tools\ffmpeg\bin\ffprobe.exe" />
                 </Component>
               </Directory>
             </Directory>
             <Directory Id="MkvToolnixFolder" Name="mkvtoolnix">
-              <Component Id="MkvToolnixFiles" Guid="{50c7e8f9-9726-4b87-9d3b-696b456ff3f9}">
-                <File Id="MkvmergeExe" Name="mkvmerge.exe" Source="$(var.StageDir)/tools/mkvtoolnix/mkvmerge.exe" KeyPath="yes" />
-                <File Id="MkvToolnixLicense" Name="COPYING.txt" Source="$(var.StageDir)/tools/mkvtoolnix/COPYING.txt" />
+              <Component Id="MkvToolnixFiles" Guid="{50C7E8F9-9726-4B87-9D3B-696B456FF3F9}">
+                <File Id="MkvmergeExe" Name="mkvmerge.exe" Source="$(var.StageDir)\tools\mkvtoolnix\mkvmerge.exe" KeyPath="yes" />
+                <File Id="MkvToolnixLicense" Name="COPYING.txt" Source="$(var.StageDir)\tools\mkvtoolnix\COPYING.txt" />
               </Component>
-              <!-- MKVTOOLNIX_DLLS -->
             </Directory>
           </Directory>
         </Directory>
       </Directory>
-      <Directory Id="DesktopFolder" />
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="{D0F2C1B7-6B0E-4D0B-9E57-2E4C2B1B7A55}">
+          <Shortcut Id="KestrelDesktopShortcut" Name="Kestrel" Description="Remux, transcode and compare video"
+                    Target="[INSTALLFOLDER]Kestrel.exe" WorkingDirectory="INSTALLFOLDER" Icon="KestrelIcon" />
+          <RegistryValue Root="HKLM" Key="Software\mlbkumar9\Kestrel"
+                         Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
       <Directory Id="ProgramMenuFolder">
         <Directory Id="LegacyLangMuxMenuFolder" Name="LangMux" />
         <Directory Id="ProgramMenuKestrelFolder" Name="Kestrel">
-          <Component Id="StartMenuShortcut" Guid="{f6a5b3f5-e2ff-4bc4-ba84-e24ca4d8b7a0}">
-            <Shortcut Id="KestrelStartMenuShortcut" Name="Kestrel"
-                      Description="Kestrel MKV language remuxer"
-                      Target="[INSTALLFOLDER]Kestrel.exe" WorkingDirectory="INSTALLFOLDER"
-                      Icon="KestrelIcon" IconIndex="0" />
+          <Component Id="StartMenuShortcut" Guid="{F6A5B3F5-E2FF-4BC4-BA84-E24CA4D8B7A0}">
+            <Shortcut Id="KestrelStartMenuShortcut" Name="Kestrel" Description="Remux, transcode and compare video"
+                      Target="[INSTALLFOLDER]Kestrel.exe" WorkingDirectory="INSTALLFOLDER" Icon="KestrelIcon" />
             <RemoveFolder Id="RemoveProgramMenuKestrelFolder" On="uninstall" />
             <RegistryValue Root="HKLM" Key="Software\mlbkumar9\Kestrel"
                            Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />

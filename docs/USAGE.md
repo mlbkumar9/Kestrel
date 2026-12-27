@@ -40,6 +40,7 @@ Reference and encode should have the same frame rate and cover the same part of 
 
 | Task | Guide |
 |---|---|
+| Install, update or remove Kestrel on Windows | [Installing on Windows](guides/installing-on-windows.md) |
 | First run | [Getting started](guides/getting-started.md) |
 | Keep or drop languages, edit track names and flags, change container | [Remux and the track editor](guides/remux.md) |
 | Add an SRT, ASS or audio file, burn subtitles in | [Adding subtitles and audio](guides/adding-subtitles.md) |

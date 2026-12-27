@@ -29,6 +29,12 @@ if ($ArchiveName -notmatch '^[A-Za-z0-9._-]+\.zip$') {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $binary = (Resolve-Path -LiteralPath $BinaryPath).Path
 $output = [System.IO.Path]::GetFullPath($OutputDirectory)
+
+# .cargo/config.toml links the C runtime statically. A build that lost that setting would not start on a clean Windows.
+$binaryText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($binary))
+if ($binaryText -match '(?i)(vcruntime|msvcp)\d+(_\d)?\.dll') {
+    throw "$BinaryPath needs $($Matches[0]) from the Visual C++ Redistributable. Check .cargo/config.toml."
+}
 $ffmpegVersion = "9.1-full_build-www.gyan.dev"
 $ffmpegUrl = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.7z"
 $ffmpegSha256 = "1a86f2c8b51b4990ae9a0b0f8bd4f345f5c79389d293ac3fda128a58ec507b16"

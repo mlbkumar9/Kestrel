@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kestrel-app", "crates/kestrel-core", "crates/kestrel-gpui"]
+members = ["crates/kestrel-app", "crates/kestrel-core", "crates/kestrel-gpui", "crates/kestrel-setup"]
 exclude = ["vendor/xattr"]
 
 [patch.crates-io]
