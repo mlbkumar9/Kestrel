@@ -25,7 +25,9 @@ const CAPTION_BUTTON_WIDTH: f32 = 46.0;
 const MAC_TRAFFIC_LIGHTS: bool = cfg!(target_os = "macos");
 
 /// Width of the header left of the search box: sidebar toggle, history, name and page.
-const HEADER_LEFT: f32 = if MAC_TRAFFIC_LIGHTS { 412.0 } else { 344.0 };
+const fn header_left(traffic_lights: bool) -> f32 {
+    if traffic_lights { 412.0 } else { 344.0 }
+}
 /// Width of the "Start queue" button, which also reads "Pause" and "Resume".
 const START_WIDTH: f32 = 112.0;
 
@@ -66,22 +68,31 @@ impl HeaderLayout {
     const GAP: f32 = 8.0;
 
     fn new(width: f32) -> Self {
+        Self::for_platform(width, MAC_TRAFFIC_LIGHTS)
+    }
+
+    /// Width of the buttons on the right, with the window controls where Kestrel draws them.
+    fn right_width(add_label: bool, traffic_lights: bool) -> f32 {
+        let captions = if traffic_lights {
+            0.0
+        } else {
+            3.0 * CAPTION_BUTTON_WIDTH
+        };
+        let add = if add_label { 104.0 } else { 36.0 };
+        captions + 2.0 * BAR_BUTTON + add + START_WIDTH + 3.0 * Self::GAP + 10.0
+    }
+
+    fn for_platform(width: f32, traffic_lights: bool) -> Self {
         let (pill, add_label) = match width {
             width if width >= 1480.0 => (PillDetail::Full, true),
             width if width >= 1300.0 => (PillDetail::Name, true),
             width if width >= 1200.0 => (PillDetail::Name, false),
             _ => (PillDetail::Compact, false),
         };
-        let captions = if MAC_TRAFFIC_LIGHTS {
-            0.0
-        } else {
-            3.0 * CAPTION_BUTTON_WIDTH
-        };
-        let add = if add_label { 104.0 } else { 36.0 };
-        let buttons = 2.0 * BAR_BUTTON + add + START_WIDTH + 3.0 * Self::GAP + 10.0;
         // The status always has its place kept, also while it is not shown.
-        let end = width - captions - buttons - pill.width() - 2.0 * Self::GAP;
-        let search_width = (end - HEADER_LEFT).clamp(120.0, 400.0);
+        let end =
+            width - Self::right_width(add_label, traffic_lights) - pill.width() - 2.0 * Self::GAP;
+        let search_width = (end - header_left(traffic_lights)).clamp(120.0, 400.0);
         Self {
             search_width,
             pill,
@@ -842,7 +853,7 @@ impl Kestrel {
                     .flex_none()
                     .items_center()
                     .h_full()
-                    .w(px(HEADER_LEFT))
+                    .w(px(header_left(MAC_TRAFFIC_LIGHTS)))
                     .child(drag("header-lead").w(px(if MAC_TRAFFIC_LIGHTS { 78.0 } else { 10.0 })))
                     .child(sidebar_toggle)
                     .child(div().w(px(2.0)))
@@ -1070,20 +1081,26 @@ fn short_version(full: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{HEADER_LEFT, HeaderLayout, short_version};
+    use super::{HeaderLayout, header_left, short_version};
 
     #[test]
     fn the_header_parts_never_overlap_at_any_window_width() {
-        for width in (1040..=3840).step_by(8) {
-            let width = width as f32;
-            let layout = HeaderLayout::new(width);
-            let end = HEADER_LEFT + layout.search_width;
-            assert!(layout.search_width >= 150.0, "{width}: {layout:?}");
-            // Buttons and window controls take at least this much on the right.
-            assert!(
-                end + layout.pill.width() + 280.0 < width,
-                "{width}: {layout:?}"
-            );
+        // Both layouts are checked on every platform: macOS has its window buttons on the left.
+        for traffic_lights in [false, true] {
+            for width in (1040..=3840).step_by(8) {
+                let width = width as f32;
+                let layout = HeaderLayout::for_platform(width, traffic_lights);
+                let used = header_left(traffic_lights)
+                    + layout.search_width
+                    + layout.pill.width()
+                    + 2.0 * HeaderLayout::GAP
+                    + HeaderLayout::right_width(layout.add_label, traffic_lights);
+                assert!(
+                    layout.search_width >= 150.0,
+                    "{width} {traffic_lights}: {layout:?}"
+                );
+                assert!(used <= width, "{width} {traffic_lights}: {used} {layout:?}");
+            }
         }
     }
 
