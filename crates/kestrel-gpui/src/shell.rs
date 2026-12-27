@@ -24,6 +24,68 @@ const CAPTION_BUTTON_WIDTH: f32 = 46.0;
 /// macOS keeps its native traffic lights, drawn over the left of the sidebar header.
 const MAC_TRAFFIC_LIGHTS: bool = cfg!(target_os = "macos");
 
+/// Width of the header left of the search box: sidebar toggle, history, name and page.
+const HEADER_LEFT: f32 = if MAC_TRAFFIC_LIGHTS { 412.0 } else { 344.0 };
+/// Width of the "Start queue" button, which also reads "Pause" and "Resume".
+const START_WIDTH: f32 = 112.0;
+
+/// How much the queue status in the header tells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PillDetail {
+    /// Progress and percentage.
+    Compact,
+    /// Also the file name.
+    Name,
+    /// Also the time left.
+    Full,
+}
+
+/// Where the parts of the header go. It follows from the window width alone, so nothing moves
+/// when the page changes or the queue starts, runs and ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeaderLayout {
+    search_x: f32,
+    search_width: f32,
+    pill: PillDetail,
+    /// "Add media" shows its label, not only the icon.
+    add_label: bool,
+}
+
+impl HeaderLayout {
+    const GAP: f32 = 8.0;
+
+    fn new(width: f32) -> Self {
+        let (pill, add_label) = match width {
+            width if width >= 1480.0 => (PillDetail::Full, true),
+            width if width >= 1300.0 => (PillDetail::Name, true),
+            width if width >= 1200.0 => (PillDetail::Name, false),
+            _ => (PillDetail::Compact, false),
+        };
+        let pill_width = match pill {
+            PillDetail::Compact => 144.0,
+            PillDetail::Name => 232.0,
+            PillDetail::Full => 324.0,
+        };
+        let captions = if MAC_TRAFFIC_LIGHTS {
+            0.0
+        } else {
+            3.0 * CAPTION_BUTTON_WIDTH
+        };
+        let add = if add_label { 104.0 } else { 36.0 };
+        let buttons = 2.0 * BAR_BUTTON + add + START_WIDTH + 3.0 * Self::GAP + 10.0;
+        // The status always has its place kept, also while it is not shown.
+        let end = width - captions - buttons - pill_width - 2.0 * Self::GAP;
+        let search_width = (end - HEADER_LEFT).clamp(120.0, 400.0);
+        let centred = (width - search_width) / 2.0;
+        Self {
+            search_x: centred.min(end - search_width).max(HEADER_LEFT),
+            search_width,
+            pill,
+            add_label,
+        }
+    }
+}
+
 fn page_icon(page: Page) -> &'static str {
     match page {
         Page::Library => "library",
@@ -71,7 +133,7 @@ impl Kestrel {
     ) -> Stateful<Div> {
         let t = self.theme();
         let on = self.page == page;
-        let collapsed = self.collapsed;
+        let collapsed = self.sidebar_collapsed();
         div()
             .id(page.label())
             .flex()
@@ -129,7 +191,7 @@ impl Kestrel {
 
     pub fn render_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme();
-        let collapsed = self.collapsed;
+        let collapsed = self.sidebar_collapsed();
         let queue_badge = self.queue.active_count();
         let library_count = self.library.sources.len();
 
@@ -264,8 +326,7 @@ impl Kestrel {
                 t.muted,
             ))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.collapsed = !this.collapsed;
-                cx.notify();
+                this.toggle_sidebar(cx);
             }));
         let bottom = div()
             .mt_auto()
@@ -412,8 +473,7 @@ impl Kestrel {
     }
 
     /// Live queue status: progress while running or paused, then "Done" or "N failed".
-    /// `compact` drops the file name and ETA so the bar fits a narrow window.
-    fn queue_pill(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn queue_pill(&self, detail: PillDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme();
         let pill = div()
             .flex()
@@ -483,7 +543,7 @@ impl Kestrel {
                     body("queue-pill")
                         .tooltip(tooltip("Open the queue (Ctrl+4)"))
                         .child(bar)
-                        .when(!compact, |this| {
+                        .when(detail != PillDetail::Compact, |this| {
                             this.child(
                                 div()
                                     .flex_shrink()
@@ -495,7 +555,7 @@ impl Kestrel {
                             )
                         })
                         .child(mono(format!("{percent}%"), t.muted))
-                        .when(!compact && !eta.is_empty(), |this| {
+                        .when(detail == PillDetail::Full && !eta.is_empty(), |this| {
                             this.child(mono(eta, t.faint))
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Queue, cx))),
@@ -569,6 +629,7 @@ impl Kestrel {
 
     pub fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme();
+        let layout = HeaderLayout::new(f32::from(window.viewport_size().width));
         let captions = (!MAC_TRAFFIC_LIGHTS).then(|| self.caption_buttons(window, cx));
         // Drag regions are siblings of the controls, never their parents: the platform hit
         // test returns the first control area under the pointer, so a drag parent would
@@ -611,7 +672,7 @@ impl Kestrel {
             .bar_icon_button(
                 "toggle-sidebar",
                 "panel-left",
-                if self.collapsed {
+                if self.sidebar_collapsed() {
                     "Show sidebar (Ctrl+B)"
                 } else {
                     "Hide sidebar (Ctrl+B)"
@@ -647,11 +708,10 @@ impl Kestrel {
         let search = div()
             .id("open-palette")
             .flex()
-            .flex_shrink()
+            .flex_none()
             .items_center()
             .gap(px(8.0))
-            .w(px(360.0))
-            .min_w(px(120.0))
+            .w(px(layout.search_width))
             .h(px(BAR_BUTTON))
             .px(px(10.0))
             .rounded(px(8.0))
@@ -668,7 +728,11 @@ impl Kestrel {
                     .min_w_0()
                     .truncate()
                     .text_color(t.muted)
-                    .child("Search files, presets and actions"),
+                    .child(if layout.search_width < 300.0 {
+                        "Search"
+                    } else {
+                        "Search files, presets and actions"
+                    }),
             )
             .child(kbd("Ctrl K", &t))
             .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)));
@@ -720,6 +784,8 @@ impl Kestrel {
         let running = self.queue.running;
         let paused = self.queue.paused;
         let start = button("start-queue", &t, BtnKind::Primary, true)
+            .w(px(START_WIDTH))
+            .justify_center()
             .tooltip(tooltip(if running {
                 if paused {
                     "Resume the queue"
@@ -750,13 +816,12 @@ impl Kestrel {
         let add_media = button("add-media", &t, BtnKind::Default, true)
             .tooltip(tooltip("Add media (Ctrl+O)"))
             .child(icon("plus", 13.0, t.text))
-            .child("Add media")
+            .when(layout.add_label, |this| this.child("Add media"))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.go(Page::Library, cx);
                 this.pick(Pick::Files, cx);
             }));
-        let compact = window.viewport_size().width < px(1280.0);
-        let pill = self.queue_pill(compact, cx);
+        let pill = self.queue_pill(layout.pill, cx);
         div()
             .flex()
             .flex_none()
@@ -766,13 +831,21 @@ impl Kestrel {
             .bg(t.panel)
             .border_b_1()
             .border_color(t.line)
-            .child(drag("header-lead").w(px(if MAC_TRAFFIC_LIGHTS { 78.0 } else { 10.0 })))
-            .child(sidebar_toggle)
-            .child(div().w(px(2.0)))
-            .child(back)
-            .child(forward)
-            .child(breadcrumb)
-            .child(drag("header-drag-left").flex_1().min_w(px(8.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h_full()
+                    .w(px(layout.search_x))
+                    .child(drag("header-lead").w(px(if MAC_TRAFFIC_LIGHTS { 78.0 } else { 10.0 })))
+                    .child(sidebar_toggle)
+                    .child(div().w(px(2.0)))
+                    .child(back)
+                    .child(forward)
+                    .child(breadcrumb)
+                    .child(drag("header-drag-left").flex_1()),
+            )
             .child(search)
             .child(drag("header-drag-right").flex_1().min_w(px(8.0)))
             .child(
@@ -992,7 +1065,23 @@ fn short_version(full: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::short_version;
+    use super::{HEADER_LEFT, HeaderLayout, short_version};
+
+    #[test]
+    fn the_header_parts_never_overlap_at_any_window_width() {
+        for width in (1040..=3840).step_by(8) {
+            let width = width as f32;
+            let layout = HeaderLayout::new(width);
+            let end = layout.search_x + layout.search_width;
+            assert!(layout.search_x >= HEADER_LEFT, "{width}: {layout:?}");
+            assert!(layout.search_width >= 150.0, "{width}: {layout:?}");
+            // Buttons and window controls take at least this much on the right.
+            assert!(end + 144.0 + 280.0 < width, "{width}: {layout:?}");
+        }
+        // Wide windows have it in the middle.
+        let wide = HeaderLayout::new(2560.0);
+        assert_eq!(wide.search_x + wide.search_width / 2.0, 1280.0);
+    }
 
     #[test]
     fn short_version_keeps_major_and_minor() {

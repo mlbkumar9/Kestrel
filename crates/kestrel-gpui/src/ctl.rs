@@ -234,7 +234,7 @@ impl Kestrel {
             .text_size(px(if compact { 12.0 } else { 13.0 }))
             .text_color(t.text)
             .cursor_pointer()
-            .child(div().flex_1().min_w_0().truncate().child(current))
+            .child(crate::widgets::one_line(current))
             .child(icon("chevron-down", 14.0, t.muted))
             .on_mouse_down(
                 MouseButton::Left,

@@ -593,17 +593,20 @@ impl Kestrel {
             .when(edit_count > 0, |this| {
                 this.child(tag(format!("{edit_count} edits"), TagKind::Acc, &t))
             })
-            .child(match &file {
-                Some(file) => mono(file.name.clone()).text_color(t.faint).truncate(),
-                None => mono("no file selected").text_color(t.faint),
+            // The file picker names the file when there are several to choose from.
+            .when(file_picker.is_none(), |this| {
+                this.child(match &file {
+                    Some(file) => mono(file.name.clone()).text_color(t.faint).truncate(),
+                    None => mono("no file selected").text_color(t.faint),
+                })
             })
             .children(file_picker)
             .child(
                 div()
                     .flex_1()
                     .flex()
+                    .flex_none()
                     .justify_end()
-                    .flex()
                     .gap(px(6.0))
                     .child(
                         button("add-sub-file", &t, BtnKind::Default, true)
@@ -715,7 +718,7 @@ impl Kestrel {
                         .collect()
                 });
         let count = selected_files.len();
-        let side = inspector(300.0, &t)
+        let side_body = div()
             .child(field(
                 "Output container",
                 &t,
@@ -804,38 +807,32 @@ impl Kestrel {
                 "Dry run (log commands only)",
                 |this, on, _| this.remux.dry_run = on,
             ))
-            .child(warning_card)
+            .child(warning_card);
+        let side_actions = div()
             .child(
-                div()
-                    .flex_1()
-                    .justify_end()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        button("remux-go", &t, BtnKind::Primary, false)
-                            .w_full()
-                            .child(if count == 1 {
-                                "Remux 1 file".to_owned()
-                            } else {
-                                format!("Remux {count} files")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.queue_remux(cx) > 0 {
-                                    this.go(Page::Queue, cx);
-                                    this.start_queue(cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        button("remux-queue", &t, BtnKind::Default, false)
-                            .w_full()
-                            .child("Add to queue")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.queue_remux(cx);
-                            })),
-                    ),
+                button("remux-go", &t, BtnKind::Primary, false)
+                    .w_full()
+                    .child(if count == 1 {
+                        "Remux 1 file".to_owned()
+                    } else {
+                        format!("Remux {count} files")
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.queue_remux(cx) > 0 {
+                            this.go(Page::Queue, cx);
+                            this.start_queue(cx);
+                        }
+                    })),
+            )
+            .child(
+                button("remux-queue", &t, BtnKind::Default, false)
+                    .w_full()
+                    .child("Add to queue")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.queue_remux(cx);
+                    })),
             );
+        let side = inspector("rmx-side", 300.0, &t, side_body, side_actions);
 
         div()
             .flex()

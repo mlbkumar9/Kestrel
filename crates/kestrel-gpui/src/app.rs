@@ -47,6 +47,9 @@ pub use events::UiEvent;
 pub use pickers::Pick;
 pub use queue_control::JobAction;
 
+/// Below this window width the sidebar folds to icons, so the page keeps its room.
+const NARROW_WINDOW: f32 = 1340.0;
+
 pub struct Toast {
     pub id: u64,
     pub text: String,
@@ -62,7 +65,12 @@ pub struct Kestrel {
     pub page: Page,
     pub appearance: Appearance,
     pub system_light: bool,
-    pub collapsed: bool,
+    /// The user's choice for the sidebar in windows with room for it.
+    collapsed: bool,
+    /// The window is too narrow for the sidebar beside a page, see [`NARROW_WINDOW`].
+    pub narrow: bool,
+    /// The user opened the sidebar in a narrow window. Forgotten once the window is wider.
+    narrow_open: bool,
     pub nav: NavHistory,
     /// Result of the last finished queue run and when it ended, for the top bar pill.
     pub queue_done: Option<(std::time::Instant, QueueSummary)>,
@@ -151,6 +159,8 @@ impl Kestrel {
             appearance,
             system_light,
             collapsed: false,
+            narrow: false,
+            narrow_open: false,
             nav: NavHistory::new(debug.page.unwrap_or_default()),
             queue_done: None,
             tools: Toolchain::default(),
@@ -385,8 +395,21 @@ impl Kestrel {
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.collapsed = !self.collapsed;
+        if self.narrow {
+            self.narrow_open = !self.narrow_open;
+        } else {
+            self.collapsed = !self.collapsed;
+        }
         cx.notify();
+    }
+
+    /// Whether the sidebar shows icons only.
+    pub fn sidebar_collapsed(&self) -> bool {
+        if self.narrow {
+            !self.narrow_open
+        } else {
+            self.collapsed
+        }
     }
 
     pub fn toast(&mut self, text: impl Into<String>, kind: TagKind, cx: &mut Context<Self>) {
@@ -438,6 +461,8 @@ fn is_light(appearance: gpui::WindowAppearance) -> bool {
 impl Render for Kestrel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_persistence(cx);
+        self.narrow = window.viewport_size().width < px(NARROW_WINDOW);
+        self.narrow_open &= self.narrow;
         let t = self.theme();
         let page: AnyElement = match self.page {
             Page::Library => self.render_library(window, cx).into_any_element(),

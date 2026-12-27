@@ -323,7 +323,7 @@ impl Kestrel {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(244.0))
+            .w(px(if self.narrow { 208.0 } else { 244.0 }))
             .h_full()
             .bg(t.panel)
             .border_r_1()
@@ -444,9 +444,9 @@ impl Kestrel {
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(280.0))
                             .flex()
                             .justify_end()
-                            .flex()
                             .items_center()
                             .gap(px(8.0))
                             .child(
@@ -455,7 +455,13 @@ impl Kestrel {
                                     .text_color(t.muted)
                                     .child("Preset"),
                             )
-                            .child(div().w(px(220.0)).child(preset_select))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(90.0))
+                                    .max_w(px(220.0))
+                                    .child(preset_select),
+                            )
                             .child(
                                 button("save-preset", &t, BtnKind::Default, true)
                                     .child("Save as...")
@@ -489,6 +495,7 @@ impl Kestrel {
                         .position(|tab| *tab == self.tab)
                         .unwrap_or(0),
                     &t,
+                    if self.narrow { 8.0 } else { 18.0 },
                     |this, index, _| this.tab = Tab::ALL[index],
                 )),
             );
@@ -574,7 +581,7 @@ impl Kestrel {
                     .child(self.fcheck(
                         cx,
                         "tr-attach",
-                        "Keep attachments (fonts, cover art)",
+                        "Keep fonts and cover art",
                         attach,
                         |this, on| this.form.keep_attachments = on,
                     )),
@@ -1001,9 +1008,10 @@ impl Kestrel {
                 .justify_center()
                 .text_size(px(13.0))
         };
+        let narrow = self.narrow;
         let side_label = |text: &'static str, right: bool| {
             div()
-                .w(px(96.0))
+                .when(!narrow, |this| this.w(px(96.0)))
                 .flex_none()
                 .whitespace_nowrap()
                 .text_size(px(12.0))
@@ -1137,9 +1145,11 @@ impl Kestrel {
                 div()
                     .flex()
                     .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
                     .mb(px(14.0))
-                    .child(section_title("Quality", &t))
-                    .child(div().flex_1().flex().justify_end().child(rate_seg)),
+                    .child(section_title("Quality", &t).flex_none())
+                    .child(div().flex_none().child(rate_seg)),
             )
             .child(quality_body);
         let supports_advanced = form.encoder.supports_advanced_options();
@@ -2176,7 +2186,7 @@ impl Kestrel {
                         ),
                     )
             }));
-        inspector(280.0, &t)
+        let body = div()
             .child(
                 div()
                     .child(crate::widgets::label("Estimate", &t))
@@ -2223,34 +2233,28 @@ impl Kestrel {
             .child(save_as)
             .child(folder)
             .child(apply)
-            .child(command_block)
+            .child(command_block);
+        let actions = div()
             .child(
-                div()
-                    .flex_1()
-                    .justify_end()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        button("tr-start", &t, BtnKind::Primary, false)
-                            .w_full()
-                            .child("Start encode")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.queue_transcode(cx) > 0 {
-                                    this.go(Page::Queue, cx);
-                                    this.start_queue(cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        button("tr-queue", &t, BtnKind::Default, false)
-                            .w_full()
-                            .child("Add to queue")
-                            .child(kbd("Ctrl Enter", &t))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.queue_transcode(cx);
-                            })),
-                    ),
+                button("tr-start", &t, BtnKind::Primary, false)
+                    .w_full()
+                    .child("Start encode")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.queue_transcode(cx) > 0 {
+                            this.go(Page::Queue, cx);
+                            this.start_queue(cx);
+                        }
+                    })),
             )
+            .child(
+                button("tr-queue", &t, BtnKind::Default, false)
+                    .w_full()
+                    .child("Add to queue")
+                    .child(kbd("Ctrl Enter", &t))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.queue_transcode(cx);
+                    })),
+            );
+        inspector("tr-side", 280.0, &t, body, actions)
     }
 }

@@ -14,10 +14,10 @@ use crate::widgets::{
 
 const COLS: [Col; 8] = [
     Col::fixed(44.0),
-    Col::grow(2.2).min(200.0),
+    Col::grow(2.8).min(230.0),
     Col::fixed(84.0),
     // Wide enough for "HEVC 10b 3840x2160 HDR10" at 12 px.
-    Col::grow(1.6).min(244.0),
+    Col::grow(0.6).min(196.0),
     Col::grow(1.9).min(126.0),
     Col::grow(1.4).min(90.0),
     Col::fixed(96.0).right(),
@@ -25,7 +25,7 @@ const COLS: [Col; 8] = [
 ];
 
 /// Narrowest the file table gets before it scrolls sideways: a little more than the widths above
-/// together (980), as [`Col::min`] asks.
+/// together (962), as [`Col::min`] asks.
 const TABLE_WIDTH: f32 = 1000.0;
 
 impl Kestrel {

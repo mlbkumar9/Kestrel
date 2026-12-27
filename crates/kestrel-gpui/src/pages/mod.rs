@@ -41,18 +41,34 @@ pub fn grid(columns: u16) -> Div {
 }
 
 /// Fixed-width side panel used for inspectors.
-pub fn inspector(width: f32, t: &Theme) -> Div {
+pub fn inspector(id: &'static str, width: f32, t: &Theme, body: Div, actions: Div) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
         .w(px(width))
         .h_full()
-        .gap(px(16.0))
-        .p(px(18.0))
         .bg(t.panel)
         .border_l_1()
         .border_color(t.line)
+        .child(
+            div()
+                .id(id)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body.flex().flex_col().gap(px(16.0)).p(px(18.0))),
+        )
+        .child(
+            actions
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(8.0))
+                .px(px(18.0))
+                .pt(px(12.0))
+                .pb(px(18.0)),
+        )
 }
 
 /// Label/value row used in summary cards.
